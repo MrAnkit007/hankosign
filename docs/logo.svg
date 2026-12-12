@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="HankoSign logo">
+  <title>HankoSign</title>
+  <!-- Vermillion hanko seal: rounded-square stamp, white H whose crossbar
+       sweeps up like a signature flourish. -->
+  <rect x="36" y="36" width="440" height="440" rx="110" fill="#C82027"/>
+  <g fill="none" stroke="#FFFFFF" stroke-linecap="round">
+    <path d="M170 140 V372" stroke-width="48"/>
+    <path d="M342 140 V372" stroke-width="48"/>
+    <path d="M170 278 C240 314 312 300 394 202" stroke-width="42"/>
+  </g>
+</svg>

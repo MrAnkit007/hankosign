@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/logo.svg" alt="HankoSign logo" width="120" height="120">
+
 # HankoSign
 
 **DocuSign-style e-signing on the cheapest shared hosting — no VPS, no Node, no Postgres, no monthly per-seat fees.**
