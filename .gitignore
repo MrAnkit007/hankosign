@@ -1,0 +1,8 @@
+config.php
+.env
+*.zip
+*.sqlite
+*.sqlite3
+storage/*
+!storage/.gitkeep
+!storage/.htaccess

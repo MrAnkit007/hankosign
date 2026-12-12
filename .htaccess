@@ -1,0 +1,131 @@
+# HankoSign shared-hosting PHP port — Apache rules.
+#
+# Public entry points ONLY: index.php, api.php, cron.php (key-gated),
+# theme.css, NOTICE.md. Every other .php file is an include/library and is
+# denied below, including vendor/**/*.php (FilesMatch in .htaccess applies
+# to subdirectories too, matching on the basename).
+#
+# Works on Apache 2.4 and 2.2: "Require" is 2.4-only and "Order/Deny" is
+# 2.2-only, so both are wrapped in <IfModule> guards. An unguarded directive
+# from the wrong version makes Apache return 500 for the whole directory.
+# Likewise php_flag/php_value only exist under mod_php; on PHP-FPM/CGI
+# (most cPanel ea-php and LiteSpeed installs) an unguarded php_flag is a
+# 500 error, so those are guarded too — use .user.ini / MultiPHP INI Editor
+# for display_errors and upload limits on FPM/CGI (see README-INSTALL.md).
+#
+# NOTE: nginx ignores .htaccess entirely. On nginx (or if AllowOverride is
+# off) you MUST move storage_dir and config secrets outside the web root
+# and add equivalent deny rules in the server config. Verify after install
+# that /storage/, /config.php and /lib.php all return 403 (README checklist).
+
+Options -Indexes -MultiViews -Includes
+DirectoryIndex index.php
+
+# --- Deny every PHP file except the three public entry points -----------
+# Covers config.php, config.sample.php, lib.php, v3_pages.php, seal.php,
+# oidc.php, provider.php, api_gaps.php, guards.php, email_templates.php,
+# icons.php, vendor/**.php, and any include file added in future versions.
+<FilesMatch "^(?!index\.php$|api\.php$|cron\.php$).+\.php$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# --- Deny sensitive non-PHP files if they ever land in the web root ------
+# SQLite DB, mail log, backups, seal keys/certs, env/ini files, dotfiles
+# (.htaccess, .user.ini, .git*, .env), and the install README (version /
+# setup fingerprint; NOTICE.md stays public for licence attribution).
+<FilesMatch "(^\.|^README-INSTALL\.md$|~$|\.(sqlite3?|db|log|sql|bak|old|orig|swp|swo|zip|tgz|tar|gz|key|pem|p12|pfx|env|ini)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# --- Belt and braces: nothing under storage/ or vendor/ over the web ----
+# storage/.htaccess also denies storage/, but this still protects it if
+# that hidden file is lost during upload/extraction. (If your host forces
+# HTTPS with rewrite rules in a parent directory and this block stops them
+# applying here, uncomment the HTTPS redirect block below instead.)
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(storage|vendor)(/|$) - [F,L]
+</IfModule>
+
+# Optional: if cron runs from the command line only (recommended), deny
+# web access to cron.php as well so the cron key never travels in a URL.
+# Uncomment the next block in that case; leave commented if you use a
+# URL-based cron / uptime pinger with ?key=...
+#<FilesMatch "^cron\.php$">
+#    <IfModule mod_authz_core.c>
+#        Require all denied
+#    </IfModule>
+#    <IfModule !mod_authz_core.c>
+#        Order allow,deny
+#        Deny from all
+#    </IfModule>
+#</FilesMatch>
+
+# Optional: force HTTPS (only after a certificate is installed and
+# app_url in config.php starts with https://). Left commented because
+# forcing it on a plain-HTTP trial install, or behind a proxy that already
+# redirects, causes redirect loops.
+#<IfModule mod_rewrite.c>
+#    RewriteEngine On
+#    RewriteCond %{HTTPS} !=on
+#    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+#</IfModule>
+
+# --- Security headers (only where mod_headers is present) ----------------
+# Deliberately NOT set here:
+#  - X-Frame-Options / CSP frame-ancestors: the embed-signing feature is
+#    meant to be framed by allow-listed origins, so framing policy must be
+#    set per-page in PHP, not blanket-denied here.
+#  - Content-Security-Policy: set per-page in PHP (v6 layout/api/cron);
+#    a blanket .htaccess CSP would also hit embed-signing framing.
+#  - HSTS includeSubDomains/preload: dangerous on shared subdomains.
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    # Signing/download tokens travel in URLs; never leak them as Referer.
+    Header always set Referrer-Policy "no-referrer"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+    Header always set Cross-Origin-Opener-Policy "same-origin-allow-popups"
+    # HSTS only on responses actually served over HTTPS.
+    <IfModule mod_setenvif.c>
+        SetEnvIf HTTPS on SD_HTTPS=1
+    </IfModule>
+    Header always set Strict-Transport-Security "max-age=31536000" env=SD_HTTPS
+</IfModule>
+
+# PHP responses carry signing tokens / personal data: do not cache them.
+<FilesMatch "\.php$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "no-store, private"
+    </IfModule>
+</FilesMatch>
+
+# The stylesheet is public and static; allow a short cache.
+<FilesMatch "^theme\.css$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "public, max-age=3600"
+        Header set X-Content-Type-Options "nosniff"
+        Header set Referrer-Policy "no-referrer"
+    </IfModule>
+</FilesMatch>
+
+# --- mod_php only (guarded; see header note) ------------------------------
+# On PHP-FPM/CGI put the equivalents in .user.ini instead:
+#   display_errors=Off, upload_max_filesize=25M, post_max_size=27M
+<IfModule mod_php.c>
+    php_flag display_errors Off
+    php_flag expose_php Off
+    php_value upload_max_filesize 25M
+    php_value post_max_size 27M
+</IfModule>
