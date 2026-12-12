@@ -27,26 +27,106 @@ function can_access(array $env): bool {
     if(!empty($env['team_id'])){ $st=db()->prepare('SELECT 1 FROM team_members WHERE team_id=? AND user_id=?'); $st->execute([$env['team_id'],$u['id']]); return (bool)$st->fetch(); }
     return false;
 }
+/** Inline vermillion hanko seal mark (docs/logo.svg geometry). */
+function seal_svg(int $size=32): string {
+    return '<svg class="sd-seal" width="'.$size.'" height="'.$size.'" viewBox="0 0 512 512" aria-hidden="true" focusable="false">'
+      .'<rect x="36" y="36" width="440" height="440" rx="110" fill="#c82027"/>'
+      .'<g fill="none" stroke="#fff" stroke-linecap="round">'
+      .'<path d="M170 140 V372" stroke-width="48"/><path d="M342 140 V372" stroke-width="48"/>'
+      .'<path d="M170 278 C240 314 312 300 394 202" stroke-width="42"/></g></svg>';
+}
+/** Status badge: semantic colour + human label (raw status stays in class). */
+function status_badge(string $status): string {
+    $labels=['draft'=>'Draft','sent'=>'Waiting','completed'=>'Completed','declined'=>'Declined',
+      'voided'=>'Voided','expired'=>'Expired','signed'=>'Signed','pending'=>'Pending',
+      'approved'=>'Approved','rejected'=>'Rejected'];
+    $key=preg_replace('/[^a-z0-9_-]/','',strtolower($status));
+    return '<span class="badge badge-'.$key.'">'.e($labels[$key]??ucfirst(str_replace('_',' ',$status))).'</span>';
+}
+/** Human date for people; raw UTC stays in title attribute where needed. */
+function human_date(?string $utc): string {
+    $t=$utc?strtotime($utc.' UTC'):false;
+    return $t?gmdate('j M Y',$t):(string)$utc;
+}
 function layout(string $title, string $body): void {
+    global $page;
     $flashes='';
-    foreach (take_flashes() as $f) $flashes.='<div class="flash">'.e($f).'</div>';
+    foreach (take_flashes() as $f) $flashes.='<div class="flash" role="status">'.e($f).'</div>';
     $u=current_user();
-    $nav=$u
-        ? '<a href="index.php">Dashboard</a> <a href="index.php?page=new">New envelope</a> <a href="index.php?page=templates">Templates</a> <a href="index.php?page=verify">Verify</a>'
-          .' <a href="index.php?page=profile">Profile</a>'
-          .(is_admin()?' <a href="index.php?page=settings">Settings</a> <a href="index.php?page=members">People</a> <a href="index.php?page=teams">Teams</a> <a href="index.php?page=webhooks">Webhooks</a> <a href="index.php?page=signer_data">Signer data</a> <a href="index.php?page=audit_log">Audit log</a> <a href="index.php?page=api_keys">API keys</a> <a href="index.php?page=sending_domains">Sending domains</a> <a href="index.php?page=service_tests">Service tests</a>':'')
-          .' <span class="muted">'.e($u['email']).' ('.e($u['role']??'member').')</span> <form method="post" action="index.php?page=logout" style="display:inline">'.csrf_field().'<button type="submit">Log out</button></form> <button type="button" id="theme-toggle" class="sd-theme-toggle" aria-label="Toggle dark mode" aria-pressed="false"><span class="icon-moon">'.icon('moon').'</span><span class="icon-sun">'.icon('sun').'</span></button>'
-        : '<a href="index.php?page=login">Log in</a> <a href="index.php?page=verify">Verify a signed PDF</a> <button type="button" id="theme-toggle" class="sd-theme-toggle" aria-label="Toggle dark mode" aria-pressed="false"><span class="icon-moon">'.icon('moon').'</span><span class="icon-sun">'.icon('sun').'</span></button>';
-    $logo=setting('logo_name')?'<img src="index.php?page=logo" alt="" style="height:32px;vertical-align:middle"> ':'';
+    $toggle='<button type="button" id="theme-toggle" class="sd-theme-toggle" aria-label="Toggle dark mode" aria-pressed="false"><span class="icon-moon">'.icon('moon').'</span><span class="icon-sun">'.icon('sun').'</span></button>';
+    $link=function(string $href,string $label,string $icon,string $for) use ($page): string {
+        $cur=in_array($page,(array)$for,true)?' aria-current="page"':'';
+        return '<a href="'.$href.'"'.$cur.'>'.icon($icon).e($label).'</a>';
+    };
+    if ($u) {
+        // Grouped nav: work | account | admin. One quiet row, active marked.
+        $nav=$link('index.php','Dashboard','home','home')
+          .$link('index.php?page=new','New envelope','plus','new')
+          .$link('index.php?page=templates','Templates','template','templates')
+          .$link('index.php?page=verify','Verify','shield','verify')
+          .'<span class="sd-nav-sep" aria-hidden="true"></span>'
+          .$link('index.php?page=profile','Profile','users','profile');
+        if (is_admin()) {
+            $nav.='<span class="sd-nav-sep" aria-hidden="true"></span>'
+              .$link('index.php?page=settings','Settings','settings','settings')
+              .$link('index.php?page=members','People','users','members')
+              .$link('index.php?page=teams','Teams','team','teams')
+              .$link('index.php?page=webhooks','Webhooks','webhook','webhooks')
+              .$link('index.php?page=signer_data','Signer data','document','signer_data')
+              .$link('index.php?page=audit_log','Audit log','eye','audit_log')
+              .$link('index.php?page=api_keys','API keys','key','api_keys')
+              .$link('index.php?page=sending_domains','Sending domains','mail','sending_domains')
+              .$link('index.php?page=service_tests','Service tests','check','service_tests');
+        }
+        $nav.='<span class="sd-user">'.e($u['email']).' ('.e($u['role']??'member').')</span>'
+          .'<form method="post" action="index.php?page=logout">'.csrf_field()
+          .'<button type="submit" class="btn-ghost">Log out</button></form>'.$toggle;
+    } else {
+        $nav=$link('index.php?page=verify','Verify a signed PDF','shield','verify')
+          .$link('index.php?page=login','Log in','key','login').$toggle;
+    }
+    $logo=setting('logo_name')
+        ? '<img src="index.php?page=logo" alt="">'
+        : seal_svg(32);
+    // Brand override: only restyle when an admin actually set a colour;
+    // --on-brand follows luminance so pale brands keep readable text.
+    $brand=brand_color(); $brandCss='';
+    if (setting('brand_color')!=='' && strcasecmp($brand,'#c82027')!==0) {
+        $r=hexdec(substr($brand,1,2))/255; $g=hexdec(substr($brand,3,2))/255; $b=hexdec(substr($brand,5,2))/255;
+        $lum=0.2126*$r+0.7152*$g+0.0722*$b;
+        $brandCss='<style>:root{--brand:'.$brand.';--accent:'.$brand
+          .';--on-brand:'.($lum>0.6?'#1f1b16':'#fff').'}</style>';
+    }
     if (!headers_sent()) { header('X-Content-Type-Options: nosniff'); header('Referrer-Policy: no-referrer'); header('X-Frame-Options: SAMEORIGIN');
         header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
         header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()');
         header('Cross-Origin-Opener-Policy: same-origin-allow-popups'); }
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%273%27 fill=%27%23111111%27/%3E%3Cpath d=%27M4 11c2-4 4-6 8-7-1 4-3 6-8 7z%27 fill=%27white%27/%3E%3C/svg%3E">'
-       .'<title>'.e($title).' - '.e(org_name()).'</title><link rel="stylesheet" href="theme.css">'.'<script>try{var t=localStorage.getItem("sd-theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}</script><style>button{background:'.brand_color().'}</style></head><body><header>'.$logo.'<strong>'.e(org_name()).'</strong> &nbsp; '.$nav.'</header><hr>'
-       .$flashes.'<main>'.$body.'</main><hr><p class="muted">Simple electronic signatures for everyday agreements. Not a qualified/PAdES trusted seal; not legal advice.'
-       .(setting('support_email')?' Support: '.e(setting('support_email')):'')
-       .'<br><a href="index.php?page=terms">Terms</a> <a href="index.php?page=privacy">Privacy</a> <a href="index.php?page=electronic_signatures">Electronic signatures</a> <a href="index.php?page=accessibility">Accessibility</a> <a href="index.php?page=signer_privacy">Signer privacy</a> <a href="index.php?page=contact">Contact</a></p><script>document.getElementById("theme-toggle").onclick=function(){var d=document.documentElement,t=d.dataset.theme==="dark"?"light":"dark";d.dataset.theme=t;try{localStorage.setItem("sd-theme",t)}catch(e){}this.setAttribute("aria-pressed",t==="dark")};</script></body></html>';
+    $favicon='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 512 512%27%3E%3Crect x=%2736%27 y=%2736%27 width=%27440%27 height=%27440%27 rx=%27110%27 fill=%27%23C82027%27/%3E%3Cg fill=%27none%27 stroke=%27white%27 stroke-linecap=%27round%27%3E%3Cpath d=%27M170 140 V372%27 stroke-width=%2748%27/%3E%3Cpath d=%27M342 140 V372%27 stroke-width=%2748%27/%3E%3Cpath d=%27M170 278 C240 314 312 300 394 202%27 stroke-width=%2742%27/%3E%3C/g%3E%3C/svg%3E';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+       .'<link rel="icon" href="'.$favicon.'">'
+       .'<title>'.e($title).' - '.e(org_name()).'</title><link rel="stylesheet" href="theme.css">'
+       .'<script>try{var t=localStorage.getItem("sd-theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>'
+       .$brandCss.'</head><body>'
+       .'<a class="sd-skip" href="#main">Skip to content</a>'
+       .'<header class="sd-header"><a class="sd-brand" href="index.php">'.$logo.'<span>'.e(org_name()).'</span></a>'
+       .'<nav class="sd-nav" aria-label="Main">'.$nav.'</nav></header>'
+       .$flashes.'<main id="main">'.$body.'</main>'
+       .'<footer class="sd-footer"><p>Simple electronic signatures for everyday agreements. Not a qualified/PAdES trusted seal; not legal advice.'
+       .(setting('support_email')?' Support: '.e(setting('support_email')):'').'</p>'
+       .'<nav aria-label="Legal"><a href="index.php?page=terms">Terms</a><a href="index.php?page=privacy">Privacy</a>'
+       .'<a href="index.php?page=electronic_signatures">Electronic signatures</a><a href="index.php?page=accessibility">Accessibility</a>'
+       .'<a href="index.php?page=signer_privacy">Signer privacy</a><a href="index.php?page=contact">Contact</a></nav></footer>'
+       // Doherty feedback: instant loading state on submit, no dialogues.
+       // Capture-phase listener runs before page handlers; never blocks submit.
+       .'<script>(function(){var b=document.getElementById("theme-toggle");'
+       .'if(b){b.setAttribute("aria-pressed",document.documentElement.dataset.theme==="dark"?"true":"false");'
+       .'b.onclick=function(){var d=document.documentElement,t=d.dataset.theme==="dark"?"light":"dark";d.dataset.theme=t;'
+       .'try{localStorage.setItem("sd-theme",t)}catch(e){}this.setAttribute("aria-pressed",t==="dark"?"true":"false")};}'
+       .'document.addEventListener("submit",function(ev){var f=ev.target;if(!f||f.dataset.loading)return;'
+       .'var btn=ev.submitter||f.querySelector("button:not([type=button])");'
+       .'setTimeout(function(){if(ev.defaultPrevented)return;f.dataset.loading="1";'
+       .'if(btn){btn.classList.add("is-loading");btn.setAttribute("aria-busy","true");}},0);},true);})();</script>'
+       .'</body></html>';
 }
 function require_login(): void { if(!current_user()){header('Location: index.php?page=login');exit;} }
 function require_admin(): void { require_login(); if(!is_admin()){http_response_code(403);layout('Forbidden','<h1>Admins only</h1>');exit;} }
@@ -122,8 +202,8 @@ if ($page==='login') {
     $samlOn=!empty($cfgAll['saml_idp_entity_id'])&&!empty($cfgAll['saml_idp_sso_url']);
     $pwOff=($ssoOn&&!empty($cfgAll['oidc_disable_password']))||($samlOn&&!empty($cfgAll['saml_disable_password']));
     layout('Log in','<h1>Log in</h1>'.($err?'<div class="err">'.e($err).'</div>':'')
-        .($ssoOn?'<p><a href="index.php?page=oidc_login"><button type="button">Sign in with SSO</button></a></p>':'')
-        .($samlOn?'<p><a href="index.php?page=saml_login"><button type="button">Sign in with SAML SSO</button></a></p>':'')
+        .($ssoOn?'<p><a href="index.php?page=oidc_login"><button type="button" class="btn-secondary">Sign in with SSO</button></a></p>':'')
+        .($samlOn?'<p><a href="index.php?page=saml_login"><button type="button" class="btn-secondary">Sign in with SAML SSO</button></a></p>':'')
         .($pwOff?'<p class="muted">Password login is disabled; use SSO.</p>'
         :'<form method="post">'.csrf_field().'<label>Email<input name="email" type="email" required></label>'
         .'<label>Password<input name="password" type="password" required></label><button>Log in</button></form>'));
@@ -131,7 +211,7 @@ if ($page==='login') {
 }
 if ($page==='logout'){
     if($_SERVER['REQUEST_METHOD']==='POST'){csrf_check();try{v6_session_revoke_by_session_id(db(),session_id());}catch(Throwable $ex){}session_destroy();header('Location: index.php?page=login');exit;}
-    layout('Log out','<h1>Log out</h1><form method="post">'.csrf_field().'<button>Log out</button></form>');exit;
+    layout('Log out','<h1>Log out</h1><form method="post">'.csrf_field().'<button class="btn-ghost">Log out</button></form>');exit;
 }
 if ($page==='logo') {
     $f=storage_file(setting('logo_name'));
@@ -213,11 +293,11 @@ if ($page==='backup') {
       .'<p>Download a ZIP with the database (SQLite installs), stored PDFs and a manifest with SHA-256 hashes. config.php is not included because it contains secrets; keep your own copy. MySQL installs: also dump the database with your host tools.</p>'
       .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="export"><button>Download backup ZIP</button></form>'
       .'<h2>Cloud backup (S3-compatible / WebDAV)</h2><p>Status: '.(!empty($st['backup']['enabled'])?'enabled ('.e((string)cfg()['backup_driver']).')':'not configured: '.e((string)($st['backup']['reason']??''))).'. Encrypted archive; config/secrets excluded; restore goes to a staging folder, never over the live install.</p>'
-      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="cloud_upload"><button>Upload cloud backup now</button></form>'
-      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="cloud_list"><button>List cloud backups</button></form>'
-      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="cloud_prune"><button>Prune old cloud backups</button></form>'
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="cloud_upload"><button class="btn-secondary">Upload cloud backup now</button></form>'
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="cloud_list"><button class="btn-secondary">List cloud backups</button></form>'
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="cloud_prune"><button class="btn-secondary">Prune old cloud backups</button></form>'
       .'<form method="post">'.csrf_field().'<label>Backup key<input name="backup_key" required></label>'
-      .'<button name="action" value="cloud_restore_dry">Restore dry-run</button> <button name="action" value="cloud_restore">Restore to staging</button></form>');
+      .'<button name="action" value="cloud_restore_dry" class="btn-secondary">Restore dry-run</button> <button name="action" value="cloud_restore" class="btn-secondary">Restore to staging</button></form>');
     exit;
 }
 if ($page==='thumb') {
@@ -364,7 +444,7 @@ if ($page==='sign' || $page==='sign_download' || $page==='sign_original') {
             .($err?'<div class="err">'.e($err).'</div>':'')
             .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="otp_verify">'
             .'<label>One-time code<input name="otp" inputmode="numeric" required></label><button>Continue</button></form>'
-            .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="otp_resend"><button>Resend code</button></form>');
+            .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="otp_resend"><button class="btn-secondary">Resend code</button></form>');
         exit;
     }
     if($signer['status']==='pending' && (!empty(cfg()['require_sms']) || !empty(cfg()['require_idv']))) {
@@ -410,9 +490,9 @@ if ($page==='sign' || $page==='sign_download' || $page==='sign_original') {
     }
     if($signer['status']==='signed'){
         $dl=$signer['env_status']==='completed'
-            ?'<p><a href="index.php?page=sign_download&kind=signed&token='.e($token).'">Download signed PDF</a> &middot; <a href="index.php?page=sign_download&kind=cert&token='.e($token).'">Download audit certificate</a></p>'
+            ?'<div class="sd-actions"><a class="btn" href="index.php?page=sign_download&kind=signed&token='.e($token).'">'.icon('download').'Download signed PDF</a><a class="btn btn-secondary" href="index.php?page=sign_download&kind=cert&token='.e($token).'">Download audit certificate</a></div>'
             :'<p>Waiting for the other signers.</p>';
-        layout('Signed','<h1>Thank you, '.e($signer['name']).'</h1><p>You have signed "'.e($signer['title']).'".</p>'.$dl);exit;
+        layout('Signed','<div class="sd-stamp">'.seal_svg(72).'<div><h1>Thank you, '.e($signer['name']).'</h1><p>You have signed "'.e($signer['title']).'".</p>'.$dl.'</div></div>');exit;
     }
     if($signer['status']==='declined'){layout('Declined','<h1>You declined this document</h1><p>Reason: '.e($signer['decline_reason']??'').'</p>');exit;}
     $st=db()->prepare('SELECT * FROM fields WHERE signer_id=? ORDER BY id');$st->execute([$signer['id']]);$fields=$st->fetchAll();
@@ -502,7 +582,7 @@ if ($page==='sign' || $page==='sign_download' || $page==='sign_original') {
             if($sigPng!==''){
                 $raw=strpos($sigPng,'data:image/png;base64,')===0?base64_decode(substr($sigPng,22),true):false;
                 if($raw===false || strlen($raw)<=100 || strlen($raw)>=2000000 || substr($raw,0,8)!=="\x89PNG\r\n\x1a\n"){
-                    layout('Sign','<h1>Sign: '.e($signer['title']).'</h1><div class="err">That drawn signature could not be read. Clear it and draw again, or type your name.</div><p><a href="index.php?page=sign&token='.e($token).'">Back to signing</a></p>');exit;
+                    layout('Sign','<ol class="sd-steps"><li class="is-done"><span class="sd-step-n">'.icon('check').'</span>Review</li><li aria-current="step"><span class="sd-step-n">2</span>Sign</li><li><span class="sd-step-n">3</span>Done</li></ol><h1>Sign: '.e($signer['title']).'</h1><div class="err">That drawn signature could not be read. Clear it and draw again, or type your name.</div><p><a href="index.php?page=sign&token='.e($token).'">Back to signing</a></p>');exit;
                 }
                 $sigFile='sig-'.$signer['id'].'-'.bin2hex(random_bytes(6)).'.png';
                 file_put_contents(storage_dir().'/'.$sigFile,$raw);$sigType='drawn';
@@ -529,7 +609,7 @@ if ($page==='sign' || $page==='sign_download' || $page==='sign_original') {
         $req=!empty($f['required'])?' required':'';
         $label=e($f['label']).' (document '.((int)($f['doc_index']??0)+1).', page '.(int)$f['page'].')'.(!empty($f['required'])?' *':'');
         if($f['type']==='checkbox'){
-            $inputs.='<label><input type="checkbox" name="field_'.(int)$f['id'].'" value="1" style="width:auto"> '.$label.'</label><br>';
+            $inputs.='<label class="check"><input type="checkbox" name="field_'.(int)$f['id'].'" value="1"> '.$label.'</label><br>';
         } elseif($f['type']==='dropdown'){
             $inputs.='<label>'.$label.'<select name="field_'.(int)$f['id'].'"'.$req.'><option value="">Choose...</option>';
             foreach(array_map('trim',explode(',',(string)($f['options']??''))) as $o) if($o!=='') $inputs.='<option value="'.e($o).'">'.e($o).'</option>';
@@ -554,27 +634,27 @@ if ($page==='sign' || $page==='sign_download' || $page==='sign_original') {
             ? '<p><strong>Part 11 mode:</strong> sign in with your own identity-confirmed account first.</p>'
               .'<label>Re-enter your account password<input type="password" name="part11_password" required></label>'
               .'<label>Meaning of signature<select name="meaning" required><option value="">Choose...</option><option value="approval">Approval</option><option value="review">Review</option><option value="responsibility">Responsibility</option><option value="authorship">Authorship</option></select></label>' : '')
-        .'<label><input type="checkbox" name="consent" value="1" style="width:auto"> I agree to use electronic records and approve this document.</label>'
-        .'<p><button>Approve document</button></p></form>'
+        .'<label class="check"><input type="checkbox" name="consent" value="1"> I agree to use electronic records and approve this document.</label>'
+        .'<div class="sd-sign-bar"><button>'.icon('check').'Approve document</button></div></form>'
         .'<hr><h2>Decline</h2><form method="post">'.csrf_field().'<input type="hidden" name="action" value="decline">'
-        .'<label>Reason (optional)<input name="decline_reason"></label><button>Decline</button></form>');exit;
+        .'<label>Reason (optional)<input name="decline_reason"></label><button class="btn-danger">Decline</button></form>');exit;
     }
-    layout('Sign','<h1>Sign: '.e($signer['title']).'</h1><p>Hello '.e($signer['name']).', please review the document, then sign below. No account needed.</p>'
+    layout('Sign','<ol class="sd-steps"><li class="is-done"><span class="sd-step-n">'.icon('check').'</span>Review</li><li aria-current="step"><span class="sd-step-n">2</span>Sign</li><li><span class="sd-step-n">3</span>Done</li></ol><h1>Sign: '.e($signer['title']).'</h1><p>Hello '.e($signer['name']).', please review the document, then sign below. No account needed.</p>'
         .($err?'<div class="err">'.e($err).'</div>':'')
         .'<p>'.implode(' &middot; ',array_map(fn($d)=>'<a href="index.php?page=sign_original&doc='.(int)$d['doc_index'].'&token='.e($token).'" target="_blank">Open '.e($d['original_name']).' (PDF)</a>', v5doc_list_documents(db(),$envId) ?: [['doc_index'=>0,'original_name'=>$signer['original_name']]])).'</p>'
         .'<form method="post" id="signform">'.csrf_field().$inputs
         .'<label>Type your full name as your signature<input name="sig_text" placeholder="'.e($signer['name']).'"></label>'
         .'<p>or draw your signature:</p><canvas id="pad" width="700" height="160"></canvas>'
-        .'<p><button type="button" id="clear">Clear drawing</button></p><input type="hidden" name="sig_png" id="sig_png">'
+        .'<p><button type="button" id="clear" class="btn-secondary">Clear drawing</button></p><input type="hidden" name="sig_png" id="sig_png">'
         .(setting('part11_mode')==='1'
             ? '<p><strong>Part 11 mode:</strong> sign in with your own identity-confirmed account first.</p>'
               .'<label>Re-enter your account password<input type="password" name="part11_password" required></label>'
               .'<label>Meaning of signature<select name="meaning" required><option value="">Choose...</option><option value="approval">Approval</option><option value="review">Review</option><option value="responsibility">Responsibility</option><option value="authorship">Authorship</option></select></label>' : '')
-        .'<label><input type="checkbox" name="consent" value="1" style="width:auto"> I agree to use electronic records and signatures for this document.</label>'
-        .'<p><button>Sign document</button></p></form>'
+        .'<label class="check"><input type="checkbox" name="consent" value="1"> I agree to use electronic records and signatures for this document.</label>'
+        .'<div class="sd-sign-bar"><button>'.icon('pen').'Sign document</button></div></form>'
         .(!empty(cfg()['provider'])?'<p><a href="index.php?page=provider_start&token='.e($token).'">Sign with provider (qualified signature)</a></p>':'')
         .'<hr><h2>Decline</h2><form method="post">'.csrf_field().'<input type="hidden" name="action" value="decline">'
-        .'<label>Reason (optional)<input name="decline_reason"></label><button>Decline to sign</button></form>'
+        .'<label>Reason (optional)<input name="decline_reason"></label><button class="btn-danger">Decline to sign</button></form>'
         .'<script>const c=document.getElementById("pad"),x=c.getContext("2d");let d=false,dirty=false;'
         .'x.lineWidth=2.5;x.lineCap="round";function pos(e){const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]}'
         .'c.addEventListener("pointerdown",e=>{d=true;dirty=true;const[a,b]=pos(e);x.beginPath();x.moveTo(a,b)});'
@@ -704,8 +784,8 @@ if($page==='new'){
       .'</select></label>'
       .'<label>Deadline (days, 3-90)<input type="number" name="deadline_days" value="30" min="3" max="90"></label>'
       .'<label>Remind every (days, 0 = never)<input type="number" name="reminder_days" value="0" min="0" max="30"></label>'
-      .'<label><input type="checkbox" name="require_otp" value="1" style="width:auto"> Require emailed one-time code</label><br>'
-      .'<label><input type="checkbox" name="draft" value="1" style="width:auto"> Save as draft (do not send yet)</label>'
+      .'<label class="check"><input type="checkbox" name="require_otp" value="1"> Require emailed one-time code</label><br>'
+      .'<label class="check"><input type="checkbox" name="draft" value="1"> Save as draft (do not send yet)</label>'
       .'<p><button>Create envelope</button></p></form>'
       .'<script>const pdf=document.getElementById("pdf");pdf.onchange=()=>{if(pdf.files[0]){document.getElementById("embed").src=URL.createObjectURL(pdf.files[0]);document.getElementById("preview").style.display="block"}};'
       .'document.getElementById("overlay").onclick=e=>{const r=e.currentTarget.getBoundingClientRect();const x=Math.round((e.clientX-r.left)/r.width*100),y=Math.round((e.clientY-r.top)/r.height*100);const f=document.getElementById("fields");f.value+="\n1; signature; Signature; 1; "+x+"; "+y+"; 1;";};</script>');
@@ -828,44 +908,44 @@ if($page==='envelope'){
     $st=db()->prepare('SELECT * FROM copy_recipients WHERE envelope_id=?');$st->execute([$id]);$crs=$st->fetchAll();
     $st=db()->prepare('SELECT * FROM audit WHERE envelope_id=? ORDER BY id');$st->execute([$id]);$auditRows=$st->fetchAll();
     $waiting=waiting_on($id);
-    $body='<h1>'.e($env['title']).'</h1><p>Status: <strong>'.e($env['status']).'</strong> &middot; Created '.e($env['created_at']).' UTC'
-      .($env['expires_at']?' &middot; Expires '.e($env['expires_at']).' UTC':'')
+    $body='<h1>'.e($env['title']).'</h1><p>'.status_badge((string)$env['status']).' <span class="muted">Created '.e(human_date((string)$env['created_at']))
+      .($env['expires_at']?' &middot; Expires '.e(human_date((string)$env['expires_at'])):'').'</span>'
       .'<br>Original: '.e($env['original_name']).' &middot; SHA-256 <code>'.e($env['sha256']).'</code></p>';
     $envDocs=v5doc_list_documents(db(),$id);
-    if($envDocs){ $body.='<h2>Documents</h2><div style="display:flex;gap:12px;flex-wrap:wrap">';
-        foreach($envDocs as $d) $body.='<figure style="margin:0"><img src="index.php?page=thumb&env='.$id.'&doc='.(int)$d['doc_index'].'" alt="" width="160"><figcaption>'.e($d['original_name']).'<br><span class="muted">'.(int)($d['page_count']??0).' page(s) &middot; SHA-256 '.e(substr((string)$d['sha256'],0,16)).'...</span></figcaption></figure>';
+    if($envDocs){ $body.='<h2>Documents</h2><div class="sd-doc-figs">';
+        foreach($envDocs as $d) $body.='<figure><img src="index.php?page=thumb&env='.$id.'&doc='.(int)$d['doc_index'].'" alt="" width="160"><figcaption>'.e($d['original_name']).'<br><span class="muted">'.(int)($d['page_count']??0).' page'.((int)($d['page_count']??0)===1?'':'s').' &middot; SHA-256 '.e(substr((string)$d['sha256'],0,16)).'...</span></figcaption></figure>';
         $body.='</div>'; }
     if($env['status']==='sent'&&$waiting) $body.='<div class="flash">Waiting on group '.(int)$waiting[0]['ord'].': '.e(implode(', ',array_map(fn($s)=>$s['name'].' <'.$s['email'].'>',$waiting))).'</div>';
     foreach(($_SESSION['links'][$id]??[]) as $email=>$link) $body.='<div class="flash">Signing link for '.e($email).': '.e($link).'</div>';
     foreach(($_SESSION['copy_links'][$id]??[]) as $email=>$link) $body.='<div class="flash">Completed-copy link for '.e($email).': '.e($link).'</div>';
-    if($env['status']==='completed') $body.='<p><a href="index.php?page=download&id='.$id.'&kind=signed">Download signed PDF</a> &middot; <a href="index.php?page=download&id='.$id.'&kind=cert">Download audit certificate</a><br>Signed SHA-256 <code>'.e($env['signed_sha256']).'</code></p>';
+    if($env['status']==='completed') $body.='<div class="sd-actions"><a class="btn" href="index.php?page=download&id='.$id.'&kind=signed">'.icon('download').'Download signed PDF</a><a class="btn btn-secondary" href="index.php?page=download&id='.$id.'&kind=cert">Download audit certificate</a></div><p class="muted">Signed SHA-256 <code>'.e($env['signed_sha256']).'</code></p>';
     $body.='<h2>Signers</h2><table><tr><th>Group</th><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Signed</th><th>Actions</th></tr>';
     foreach($signers as $s){
         $actions='';
         if($s['status']==='pending'&&$env['status']==='sent'){
-            $actions.='<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="reminder"><input type="hidden" name="signer_id" value="'.(int)$s['id'].'"><button>Remind / new link</button></form> '
-              .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="correct_email"><input type="hidden" name="signer_id" value="'.(int)$s['id'].'"><input name="email" type="email" placeholder="Correct email" required><button>Correct email and resend</button></form>';
+            $actions.='<form method="post">'.csrf_field().'<input type="hidden" name="action" value="reminder"><input type="hidden" name="signer_id" value="'.(int)$s['id'].'"><button class="btn-ghost">Remind / new link</button></form> '
+              .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="correct_email"><input type="hidden" name="signer_id" value="'.(int)$s['id'].'"><input name="email" type="email" placeholder="Correct email" required><button class="btn-secondary">Correct email and resend</button></form>';
         }
-        $body.='<tr><td>'.(int)$s['ord'].'</td><td>'.e($s['name']).'</td><td>'.e($s['email']).'</td><td>'.e($s['role_label']??'').'</td><td>'.e($s['status'])
+        $body.='<tr><td>'.(int)$s['ord'].'</td><td>'.e($s['name']).'</td><td>'.e($s['email']).'</td><td>'.e($s['role_label']??'').'</td><td>'.status_badge((string)$s['status'])
           .($s['decline_reason']?'<br><span class="muted">'.e($s['decline_reason']).'</span>':'').'</td><td>'.e($s['signed_at']??'-').'</td><td>'.$actions.'</td></tr>';
     }
     $body.='</table>';
     if($crs){$body.='<h2>Copy recipients</h2><ul>';foreach($crs as $cr)$body.='<li>'.e($cr['name']).' &lt;'.e($cr['email']).'&gt;'.($cr['notified_at']?' (notified '.e($cr['notified_at']).' UTC)':'').'</li>';$body.='</ul>';}
-    $body.='<h2>Envelope actions</h2>';
-    if($env['status']==='draft') $body.='<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="send_draft"><button>Send draft</button></form> ';
-    if(in_array($env['status'],['sent','draft'],true)) $body.='<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="void"><button>Void envelope</button></form> ';
-    $body.='<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="copy_draft"><button>Copy to new draft</button></form> '
-      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="save_template"><label>Template name<input name="template_name" value="'.e($env['title']).'"></label><button>Save as template</button></form>';
+    $body.='<h2>Envelope actions</h2><div class="sd-actions">';
+    if($env['status']==='draft') $body.='<form method="post">'.csrf_field().'<input type="hidden" name="action" value="send_draft"><button>Send draft</button></form> ';
+    if(in_array($env['status'],['sent','draft'],true)) $body.='<form method="post">'.csrf_field().'<input type="hidden" name="action" value="void"><button class="btn-danger">Void envelope</button></form> ';
+    $body.='<form method="post">'.csrf_field().'<input type="hidden" name="action" value="copy_draft"><button class="btn-secondary">Copy to new draft</button></form> '
+      .'</div><form method="post">'.csrf_field().'<input type="hidden" name="action" value="save_template"><label>Template name<input name="template_name" value="'.e($env['title']).'"></label><button class="btn-secondary">Save as template</button></form>';
     $body.='<p><a href="index.php?page=review&id='.$id.'">Review</a>'
       .($env['status']==='draft'?' &middot; <a href="index.php?page=prepare&id='.$id.'">Prepare fields</a> &middot; <a href="index.php?page=signers_edit&id='.$id.'">Edit signers</a>':'')
       .' &middot; <a href="index.php?page=audit_export&id='.$id.'">Export audit CSV</a></p>';
-    if(!empty($env['deleted_at'])) $body.='<div class="err">Deletion scheduled for '.e($env['delete_after']).' UTC. <form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="delete_cancel"><button>Cancel deletion</button></form></div>';
-    $body.='<h2>More actions</h2>'
-      .'<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="nudge_all"><button>Remind everyone waiting</button></form> '
-      .'<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="download_token_create"><button>Create download link</button></form> '
-      .'<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="delete_schedule"><button>Schedule deletion (14 day grace)</button></form>'
-      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="deadline"><label>New deadline (days from now, 3-90)<input type="number" name="deadline_days" value="'.(int)$env['deadline_days'].'" min="3" max="90"></label><button>Update deadline</button></form>'
-      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="reminders_set"><label>Remind every (days, 0=never)<input type="number" name="reminder_days" value="'.(int)$env['reminder_days'].'" min="0" max="30"></label><button>Update reminders</button></form>';
+    if(!empty($env['deleted_at'])) $body.='<div class="err">Deletion scheduled for '.e($env['delete_after']).' UTC. <form method="post">'.csrf_field().'<input type="hidden" name="action" value="delete_cancel"><button class="btn-secondary">Cancel deletion</button></form></div>';
+    $body.='<h2>More actions</h2><div class="sd-actions">'
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="nudge_all"><button class="btn-secondary">Remind everyone waiting</button></form> '
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="download_token_create"><button class="btn-secondary">Create download link</button></form> '
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="delete_schedule"><button class="btn-danger">Schedule deletion (14 day grace)</button></form></div>'
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="deadline"><label>New deadline (days from now, 3-90)<input type="number" name="deadline_days" value="'.(int)$env['deadline_days'].'" min="3" max="90"></label><button class="btn-secondary">Update deadline</button></form>'
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="reminders_set"><label>Remind every (days, 0=never)<input type="number" name="reminder_days" value="'.(int)$env['reminder_days'].'" min="0" max="30"></label><button class="btn-secondary">Update reminders</button></form>';
     $body.='<h2>Audit trail</h2><p class="muted">Hash chain: '.(audit_chain_ok($id)?'intact':'BROKEN').'</p><table><tr><th>When (UTC)</th><th>Event</th><th>Detail</th><th>IP</th></tr>';
     foreach($auditRows as $r) $body.='<tr><td>'.e($r['created_at']).'</td><td>'.e($r['event']).'</td><td>'.e($r['detail']).'</td><td>'.e($r['ip']).'</td></tr>';
     $body.='</table>';
@@ -973,7 +1053,7 @@ if($page==='templates'||$page==='template_use'){
           .'<label>Copy recipients: Name | email<textarea name="copy_recipients" rows="2"></textarea></label>'
           .'<label>Deadline (days)<input type="number" name="deadline_days" value="30" min="3" max="90"></label>'
           .'<label>Remind every (days, 0=never)<input type="number" name="reminder_days" value="0" min="0" max="30"></label>'
-          .'<label><input type="checkbox" name="require_otp" value="1" style="width:auto"> Require emailed one-time code</label>'
+          .'<label class="check"><input type="checkbox" name="require_otp" value="1"> Require emailed one-time code</label>'
           .'<p><button>Create and send</button></p></form>'
           .'<h2>Send to many (CSV-style)</h2><p class="muted">One envelope per row for the first role: Title | Name | Email</p>'
           .'<form method="post">'.csrf_field().form_token_field().'<input type="hidden" name="mode" value="csv">'
@@ -993,7 +1073,7 @@ if($page==='templates'||$page==='template_use'){
             $roles=json_decode($t['roles_json'],true)?:[];
             $body.='<tr><td>'.e($t['name']).'</td><td>'.e(implode(', ',array_map(fn($r)=>($r['name']??'').' (group '.($r['group']??1).')',$roles))).'</td><td>'.e($t['created_at']).'</td>'
               .'<td><a href="index.php?page=template_use&id='.(int)$t['id'].'">Use template</a> <a href="index.php?page=template_send_many&id='.(int)$t['id'].'">Send to many</a> '
-              .'<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="delete_template"><input type="hidden" name="template_id" value="'.(int)$t['id'].'"><button>Delete template</button></form></td></tr>';
+              .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="delete_template"><input type="hidden" name="template_id" value="'.(int)$t['id'].'"><button class="btn-danger">Delete template</button></form></td></tr>';
         }
         $body.='</table>';
     }
@@ -1046,9 +1126,9 @@ if($page==='settings'){
     require_admin(); $err='';
     if($_SERVER['REQUEST_METHOD']==='POST'){
         csrf_check();
-        $color=trim((string)($_POST['brand_color']??'#111111'));
+        $color=trim((string)($_POST['brand_color']??'#c82027'));
         $support=trim((string)($_POST['support_email']??'')); $hook=trim((string)($_POST['webhook_url']??''));
-        if(!preg_match('/^#[0-9a-fA-F]{6}$/',$color)) $err='Brand colour must look like #1a73e8.';
+        if(!preg_match('/^#[0-9a-fA-F]{6}$/',$color)) $err='Brand colour must look like #c82027.';
         elseif($support!==''&&!filter_var($support,FILTER_VALIDATE_EMAIL)) $err='Support email is not valid.';
         elseif($hook!==''&&!preg_match('#^https?://#i',$hook)) $err='Webhook URL must start with http:// or https://.';
         else{
@@ -1088,14 +1168,14 @@ if($page==='settings'){
       .'<label>Webhook URL (POSTed on completed/declined/voided)<input name="webhook_url" value="'.e(setting('webhook_url')).'" placeholder="https://example.com/hook"></label>'
       .'<label>Webhook secret (leave blank to keep current; sent as X-Signature HMAC-SHA256)<input name="webhook_secret" type="password"></label>'
       .'<label>Retention: delete completed envelopes after (days, 0 = keep forever)<input type="number" name="retention_days" value="'.e(setting('retention_days','0')).'" min="0"></label>'
-      .'<input type="hidden" name="allow_signup_present" value="1"><label><input type="checkbox" name="allow_signup" value="1" style="width:auto"'.(setting('allow_signup')==='1'?' checked':'').'> Allow public sign-up (member accounts)</label>'
+      .'<input type="hidden" name="allow_signup_present" value="1"><label class="check"><input type="checkbox" name="allow_signup" value="1"'.(setting('allow_signup')==='1'?' checked':'').'> Allow public sign-up (member accounts)</label>'
       .'<label>Send a test email to<input name="email_test_to" type="email" placeholder="you@example.com"></label>'
-      .'<input type="hidden" name="part11_present" value="1"><label><input type="checkbox" name="part11_mode" value="1" style="width:auto"'.(setting('part11_mode')==='1'?' checked':'').'> Part 11 mode (own identity-confirmed accounts, password re-entry, signature meaning, retention lock)</label>'
+      .'<input type="hidden" name="part11_present" value="1"><label class="check"><input type="checkbox" name="part11_mode" value="1"'.(setting('part11_mode')==='1'?' checked':'').'> Part 11 mode (own identity-confirmed accounts, password re-entry, signature meaning, retention lock)</label>'
       .'<label>Session timeout (minutes, 0 = never)<input type="number" name="session_timeout_minutes" value="'.e(setting('session_timeout_minutes','0')).'" min="0"></label>'
       .'<button>Save settings</button></form>'
       .'<h2>Security</h2><p>Two-step verification is per user under Profile. SSO/OIDC is available when oidc_issuer/oidc_client_id are set in config.php (needs an identity provider). SMS/ID verification needs an external provider and is not built in.</p>'
       .'<p><a href="index.php?page=webhooks">Webhook endpoint and deliveries</a> &middot; <a href="index.php?page=audit_log">Admin audit log</a> &middot; <a href="index.php?page=sending_domains">Sending domains (DKIM)</a> &middot; <a href="index.php?page=service_tests">Service tests</a></p>'
-      .'<form method="post" action="index.php?page=webhook_secrets_migrate">'.csrf_field().'<button>Encrypt existing webhook secrets at rest</button></form>'
+      .'<form method="post" action="index.php?page=webhook_secrets_migrate">'.csrf_field().'<button class="btn-secondary">Encrypt existing webhook secrets at rest</button></form>'
       .v6_sbom_admin_html().v6_update_admin_html());
     exit;
 }
@@ -1141,9 +1221,9 @@ if($page==='members'){
     $body='<h1>Members</h1>'.($err?'<div class="err">'.e($err).'</div>':'')
       .'<table><tr><th>Name</th><th>Email</th><th>Role</th><th>Created (UTC)</th><th>Actions</th></tr>';
     foreach($users as $u) $body.='<tr><td>'.e($u['name']??'').'</td><td>'.e($u['email']).(!empty($u['disabled'])?' (disabled)':'').'</td><td>'.e($u['role']??'member').'</td><td>'.e($u['created_at']).'</td><td>'
-      .'<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="'.(!empty($u['disabled'])?'enable':'disable').'"><input type="hidden" name="user_id" value="'.(int)$u['id'].'"><button>'.(!empty($u['disabled'])?'Enable':'Disable').'</button></form> '
-      .'<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="confirm_identity"><input type="hidden" name="user_id" value="'.(int)$u['id'].'"><button>'.(!empty($u['identity_confirmed'])?'Identity confirmed':'Confirm identity').'</button></form> '
-      .'<form method="post" style="display:inline">'.csrf_field().'<input type="hidden" name="action" value="set_role"><input type="hidden" name="user_id" value="'.(int)$u['id'].'"><select name="role"><option value="member">member</option><option value="admin">admin</option></select><button>Set role</button></form></td></tr>';
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="'.(!empty($u['disabled'])?'enable':'disable').'"><input type="hidden" name="user_id" value="'.(int)$u['id'].'"><button class="btn-secondary">'.(!empty($u['disabled'])?'Enable':'Disable').'</button></form> '
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="confirm_identity"><input type="hidden" name="user_id" value="'.(int)$u['id'].'"><button class="btn-secondary">'.(!empty($u['identity_confirmed'])?'Identity confirmed':'Confirm identity').'</button></form> '
+      .'<form method="post">'.csrf_field().'<input type="hidden" name="action" value="set_role"><input type="hidden" name="user_id" value="'.(int)$u['id'].'"><select name="role"><option value="member">member</option><option value="admin">admin</option></select><button class="btn-secondary">Set role</button></form></td></tr>';
     $body.='</table><h2>Add account</h2><form method="post">'.csrf_field()
       .'<label>Name<input name="name"></label><label>Email<input name="email" type="email" required></label>'
       .'<label>Temporary password (10+)<input name="password" type="password" required minlength="10"></label>'
@@ -1175,7 +1255,7 @@ if($page==='api_keys'){
       .'<code>GET api.php?id=123</code> returns its status. Webhooks POST JSON with <code>X-Signature: sha256=HMAC</code> when a secret is set.</p>'
       .'<table><tr><th>Name</th><th>Prefix</th><th>Webhook</th><th>Created</th><th>Last used</th><th></th></tr>';
     foreach($keys as $k) $body.='<tr><td>'.e($k['name']).'</td><td><code>'.e($k['prefix']).'...</code></td><td>'.e($k['webhook_url']??'').'</td><td>'.e($k['created_at']).'</td><td>'.e($k['last_used_at']??'-').'</td>'
-      .'<td><form method="post">'.csrf_field().'<input type="hidden" name="action" value="revoke"><input type="hidden" name="key_id" value="'.(int)$k['id'].'"><button>Revoke</button></form></td></tr>';
+      .'<td><form method="post">'.csrf_field().'<input type="hidden" name="action" value="revoke"><input type="hidden" name="key_id" value="'.(int)$k['id'].'"><button class="btn-danger">Revoke</button></form></td></tr>';
     $body.='</table><h2>New key</h2><form method="post">'.csrf_field()
       .'<label>Name<input name="name" placeholder="Website form"></label>'
       .'<label>Webhook URL (optional)<input name="webhook_url" placeholder="https://example.com/hook"></label>'
@@ -1195,20 +1275,40 @@ if(in_array($statusFilter,['draft','sent','completed','declined','voided','expir
 $sql='SELECT e.*, (SELECT COUNT(*) FROM signers s WHERE s.envelope_id=e.id AND s.status=\'signed\') done, (SELECT COUNT(*) FROM signers s WHERE s.envelope_id=e.id) total FROM envelopes e'
     .($where?' WHERE '.implode(' AND ',$where):'').' ORDER BY e.id DESC';
 $st=db()->prepare($sql); $st->execute($params); $rows=$st->fetchAll();
-$body='<h1>Envelopes</h1><p><a href="index.php?page=new">+ New envelope</a></p>'
-  .'<form method="get"><input type="hidden" name="page" value="home"><label>Search title or signer<input name="q" value="'.e($q).'"></label>'
+// Work-queue counts over everything this user can see (unfiltered).
+$vis=is_admin()?'':'(created_by=? OR team_id IN (SELECT team_id FROM team_members WHERE user_id=?))';
+$visP=is_admin()?[]:[(int)$u['id'],(int)$u['id']];
+$countQ=function(string $cond,array $extra=[]) use ($vis,$visP): int {
+    $st=db()->prepare('SELECT COUNT(*) c FROM envelopes WHERE '.$cond.($vis?' AND '.$vis:''));
+    $st->execute(array_merge($extra,$visP)); return (int)$st->fetch()['c'];
+};
+$qAttention=$countQ("status IN ('declined','expired')");
+$qWaiting=$countQ("status='sent'");
+$qCompleted=$countQ("status='completed'");
+$attnHref='index.php?page=home&status='.($countQ("status='declined'")>0?'declined':'expired');
+$body='<h1>Envelopes</h1>'
+  .'<div class="sd-actions"><a class="btn" href="index.php?page=new">'.icon('plus').'New envelope</a></div>'
+  .'<div class="sd-queues">'
+  .'<a class="sd-queue'.($qAttention>0?' is-attention':'').'" href="'.$attnHref.'"><span class="sd-queue-n">'.$qAttention.'</span><span class="sd-queue-label">Needs attention (declined or expired)</span></a>'
+  .'<a class="sd-queue" href="index.php?page=home&status=sent"><span class="sd-queue-n">'.$qWaiting.'</span><span class="sd-queue-label">Waiting on others</span></a>'
+  .'<a class="sd-queue" href="index.php?page=home&status=completed"><span class="sd-queue-n">'.$qCompleted.'</span><span class="sd-queue-label">Completed</span></a>'
+  .'</div>'
+  .'<form method="get" class="sd-filter"><input type="hidden" name="page" value="home"><label>Search title or signer<input name="q" value="'.e($q).'" placeholder="Search"></label>'
   .'<label>Status<select name="status"><option value="">All statuses</option>';
-foreach(['draft','sent','completed','declined','voided','expired'] as $stt) $body.='<option value="'.$stt.'"'.($statusFilter===$stt?' selected':'').'>'.$stt.'</option>';
-$body.='</select></label><button>Search and filter</button></form>';
-if(!$rows) $body.='<p>No envelopes match. Create your first one.</p>';
+foreach(['draft'=>'Draft','sent'=>'Waiting','completed'=>'Completed','declined'=>'Declined','voided'=>'Voided','expired'=>'Expired'] as $stt=>$stLabel)
+    $body.='<option value="'.$stt.'"'.($statusFilter===$stt?' selected':'').'>'.$stLabel.'</option>';
+$body.='</select></label><button class="btn-secondary">'.icon('search').'Search and filter</button></form>';
+if(!$rows) $body.='<div class="sd-empty">'.icon('document').'<p>No envelopes match.</p>'
+    .'<div class="sd-actions"><a class="btn" href="index.php?page=new">'.icon('plus').'New envelope</a></div></div>';
 else{
     $body.='<div class="cards">';
     foreach($rows as $r){
         $waiting=$r['status']==='sent'?waiting_on((int)$r['id']):[];
         $waitText=$waiting?('Waiting on group '.(int)$waiting[0]['ord'].': '.implode(', ',array_map(fn($s)=>$s['name'],$waiting))):'';
-        $body.='<div class="card"><h3><a href="index.php?page=envelope&id='.(int)$r['id'].'">'.e($r['title']).'</a></h3>'
-          .'<span class="badge">'.e($r['status']).'</span> <span class="muted">'.(int)$r['done'].'/'.(int)$r['total'].' signed</span>'
-          .($waitText?'<p>'.e($waitText).'</p>':'').'<p class="muted">Created '.e($r['created_at']).' UTC</p></div>';
+        $body.='<div class="card"><h2><a href="index.php?page=envelope&id='.(int)$r['id'].'">'.e($r['title']).'</a></h2>'
+          .status_badge((string)$r['status']).' <span class="muted">'.(int)$r['done'].'/'.(int)$r['total'].' signed</span>'
+          .($waitText?'<p>'.e($waitText).'</p>':'')
+          .'<p class="muted">Created <time datetime="'.e(str_replace(' ','T',(string)$r['created_at'])).'Z" title="'.e($r['created_at']).' UTC">'.e(human_date((string)$r['created_at'])).'</time></p></div>';
     }
     $body.='</div>';
 }

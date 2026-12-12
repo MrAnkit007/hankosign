@@ -375,29 +375,101 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $rows = inst_requirements($ROOT, (!$checkOnly && $d['driver'] === 'mysql' && $d['db_name'] !== '')
     ? $d + ['db_pass' => $secrets['db_pass'] ?? ''] : null);
 $blocked = inst_requirements_blocked($rows);
-$statusBadge = ['Pass' => '#137333', 'Warn' => '#b06000', 'Fail' => '#b3261e'];
+$statusBadge = ['Pass' => 'badge-pass', 'Warn' => 'badge-warn', 'Fail' => 'badge-fail'];
 ?>
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HankoSign setup</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 512 512%27%3E%3Crect x=%2736%27 y=%2736%27 width=%27440%27 height=%27440%27 rx=%27110%27 fill=%27%23C82027%27/%3E%3Cg fill=%27none%27 stroke=%27white%27 stroke-linecap=%27round%27%3E%3Cpath d=%27M170 140 V372%27 stroke-width=%2748%27/%3E%3Cpath d=%27M342 140 V372%27 stroke-width=%2748%27/%3E%3Cpath d=%27M170 278 C240 314 312 300 394 202%27 stroke-width=%2742%27/%3E%3C/g%3E%3C/svg%3E">
+<script>try{var t=localStorage.getItem("sd-theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
 <style>
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f3f4f8;color:#171a21}
-main{max-width:880px;margin:0 auto;padding:24px 16px 64px}
-.card{background:#fff;border:1px solid #dde1ea;border-radius:14px;padding:20px;margin:16px 0}
-h1{margin:8px 0 4px} h2{margin:0 0 12px;font-size:20px} .muted{color:#5b6472}
-label{display:block;margin:12px 0 4px;font-weight:600} input,select{width:100%;padding:10px;border:1px solid #c6ccd8;border-radius:8px;box-sizing:border-box}
-button{background:#1a73e8;color:#fff;border:0;border-radius:8px;padding:11px 18px;font-weight:700;cursor:pointer;margin:8px 8px 0 0}
-button.secondary{background:#eef1f6;color:#171a21} button.danger{background:#b3261e}
-table{width:100%;border-collapse:collapse;font-size:14px} th,td{text-align:left;padding:8px;border-bottom:1px solid #e6e9f0;vertical-align:top}
-.badge{color:#fff;border-radius:999px;padding:2px 10px;font-weight:700;font-size:12px;white-space:nowrap}
-.ok{background:#e6f4ea;border:1px solid #137333;border-radius:10px;padding:12px;margin:16px 0}
-.err{background:#fce8e6;border:1px solid #b3261e;border-radius:10px;padding:12px;margin:16px 0}
-code{background:#eef1f6;padding:2px 6px;border-radius:6px;word-break:break-all}
-@media (prefers-color-scheme:dark){body{background:#12141a;color:#e8eaf0}.card{background:#1b1e27;border-color:#2c303d}input,select{background:#12141a;color:#e8eaf0;border-color:#3a3f4f}th,td{border-color:#2c303d}button.secondary{background:#2c303d;color:#e8eaf0}code{background:#2c303d}.muted{color:#a7adbb}}
-</style></head><body><main>
-<h1>HankoSign setup</h1>
+/* Same design system as theme.css, trimmed inline: the installer must stay
+   standalone before theme.css exists on the host. Vermillion seal accent,
+   warm paper neutrals, 4px grid, radius 8/12, one primary action. */
+:root{color-scheme:light;--brand:#c82027;--brand-hover:#a81b21;--on-brand:#fff;
+--page:#f7f4ee;--paper:#fdfbf7;--surface:#efe9df;--fg:#1f1b16;--secondary:#5e554a;
+--border:rgba(31,27,22,.12);--border-strong:rgba(31,27,22,.32);--hover:rgba(31,27,22,.05);
+--danger:#9c1c1c;--danger-soft:#fbe9e7;--success:#14663f;--success-soft:#e2f0e6;
+--warning:#7a4a00;--warning-soft:#f7ecd4;--focus:0 0 0 3px rgba(200,32,39,.28);
+--ease:cubic-bezier(.22,1,.36,1);--motion-rise:240ms var(--ease);--motion-morph:160ms var(--ease)}
+:root[data-theme="dark"]{color-scheme:dark;--brand-hover:#d92b32;--page:#161513;--paper:#1c1a18;
+--surface:#262421;--fg:#efe9de;--secondary:#c9c0b2;--border:rgba(239,233,222,.14);
+--border-strong:rgba(239,233,222,.36);--hover:rgba(239,233,222,.06);
+--danger:#ff9d94;--danger-soft:#3a1714;--success:#7fd6a8;--success-soft:#12291d;
+--warning:#f2c36b;--warning-soft:#33270f;--focus:0 0 0 3px rgba(255,157,148,.4)}
+@media (prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;--brand-hover:#d92b32;
+--page:#161513;--paper:#1c1a18;--surface:#262421;--fg:#efe9de;--secondary:#c9c0b2;
+--border:rgba(239,233,222,.14);--border-strong:rgba(239,233,222,.36);--hover:rgba(239,233,222,.06);
+--danger:#ff9d94;--danger-soft:#3a1714;--success:#7fd6a8;--success-soft:#12291d;
+--warning:#f2c36b;--warning-soft:#33270f;--focus:0 0 0 3px rgba(255,157,148,.4)}}
+*{box-sizing:border-box}
+body{font:400 16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--page);color:var(--fg)}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px;animation:rise var(--motion-rise)}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+.brand{display:flex;align-items:center;gap:12px}
+.card{background:var(--paper);border:1px solid var(--border);border-radius:12px;padding:24px;margin:16px 0}
+h1{font-size:28px;line-height:1.15;font-weight:500;margin:8px 0 4px}
+h2{margin:0 0 12px;font-size:20px;font-weight:500} .muted{color:var(--secondary);font-size:14px}
+a{color:#a81b21} :root[data-theme="dark"] a{color:#ff9d94}
+@media (prefers-color-scheme:dark){:root:not([data-theme]) a{color:#ff9d94}}
+label{display:block;margin:16px 0 4px;font-weight:500}
+input,select{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--border-strong);
+border-radius:8px;box-sizing:border-box;background:var(--paper);color:var(--fg);font:inherit}
+input:focus,select:focus{outline:none;border-color:var(--brand);box-shadow:var(--focus)}
+input[type="checkbox"]{width:20px;height:20px;min-height:0;accent-color:var(--brand);vertical-align:-4px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;
+background:var(--brand);color:var(--on-brand);border:1px solid transparent;border-radius:8px;
+padding:8px 20px;font:500 16px system-ui,sans-serif;cursor:pointer;margin:16px 8px 0 0;
+transition:background var(--motion-morph),transform 80ms var(--ease)}
+button:hover{background:var(--brand-hover)} button:active{transform:scale(.98)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.secondary{background:var(--paper);color:var(--fg);border-color:var(--border-strong)}
+button.secondary:hover{background:var(--surface)}
+button.danger{background:var(--paper);color:var(--danger);border-color:var(--border-strong)}
+button.danger:hover{background:var(--danger-soft)}
+button.is-loading{opacity:.75;cursor:progress}
+button.is-loading::after{content:"";width:16px;height:16px;border-radius:50%;
+border:2px solid currentColor;border-top-color:transparent;animation:spin 700ms linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+:focus-visible{outline:none;box-shadow:var(--focus);border-radius:8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:12px 16px;border-bottom:1px solid var(--border);vertical-align:top}
+th{font-size:13px;font-weight:500;color:var(--secondary);background:var(--surface)}
+.table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;background:var(--paper)}
+.badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;
+font-weight:500;font-size:13px;white-space:nowrap;background:var(--surface);color:var(--secondary)}
+.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.badge-pass{background:var(--success-soft);color:var(--success)}
+.badge-warn{background:var(--warning-soft);color:var(--warning)}
+.badge-fail{background:var(--danger-soft);color:var(--danger)}
+.ok{background:var(--success-soft);color:var(--success);border:1px solid var(--border);
+border-radius:8px;padding:12px 16px;margin:16px 0}
+.err{background:var(--danger-soft);color:var(--danger);border:1px solid var(--border);
+border-radius:8px;padding:12px 16px;margin:16px 0}
+code{background:var(--surface);padding:2px 6px;border-radius:4px;word-break:break-all;
+font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+.steps{display:flex;flex-wrap:wrap;gap:8px 20px;list-style:none;padding:0;margin:20px 0 4px;
+color:var(--secondary);font-weight:500;font-size:14px}
+.steps li{display:flex;align-items:center;gap:8px}
+.steps .n{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;
+border-radius:50%;background:var(--surface);color:var(--secondary);font-size:13px}
+.steps li[aria-current="step"]{color:var(--fg)}
+.steps li[aria-current="step"] .n{background:var(--brand);color:var(--on-brand)}
+.steps li.done{color:var(--success)} .steps li.done .n{background:var(--success-soft);color:var(--success)}
+.install-bar{position:sticky;bottom:0;z-index:15;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+margin:16px -16px -96px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));
+background:var(--page);border-top:1px solid var(--border)}
+.install-bar button{margin:0;flex:1;min-height:52px}
+.install-bar .muted{flex-basis:100%;margin:0}
+.skip{position:absolute;left:16px;top:-48px;z-index:50;background:var(--paper);color:var(--fg);
+padding:8px 16px;border:1px solid var(--border-strong);border-radius:8px}
+.skip:focus{top:8px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style></head><body><a class="skip" href="#main">Skip to content</a><main id="main">
+<div class="brand"><svg width="40" height="40" viewBox="0 0 512 512" aria-hidden="true"><rect x="36" y="36" width="440" height="440" rx="110" fill="#c82027"/><g fill="none" stroke="#fff" stroke-linecap="round"><path d="M170 140 V372" stroke-width="48"/><path d="M342 140 V372" stroke-width="48"/><path d="M170 278 C240 314 312 300 394 202" stroke-width="42"/></g></svg><h1>HankoSign setup</h1></div>
 <p class="muted">Self-hosted e-signing for normal shared hosting. No VPS, no Node, no Postgres.</p>
+<ol class="steps"><li aria-current="step"><span class="n">1</span>Host check</li><li><span class="n">2</span>Database</li><li><span class="n">3</span>Site</li><li><span class="n">4</span>Admin</li><li><span class="n">5</span>Email</li><li><span class="n">6</span>Extras</li><li><span class="n">7</span>Install</li></ol>
 <?php if ($notice): ?><div class="ok"><?= inst_e($notice) ?></div><?php endif; ?>
 <?php if ($error): ?><div class="err"><?= inst_e($error) ?></div><?php endif; ?>
 
@@ -416,12 +488,12 @@ code{background:#eef1f6;padding:2px 6px;border-radius:6px;word-break:break-all}
 
 <div class="card"><h2>Step 1: Host requirements</h2>
 <p class="muted">Checked before anything is installed. Required failures block installation; warnings let you proceed. To test a host without installing, open <code>install.php?check=1</code>.</p>
-<table><tr><th>Check</th><th>Level</th><th>Status</th><th>Current</th><th>Required</th><th>How to fix</th></tr>
+<div class="table-wrap"><table><tr><th scope="col">Check</th><th scope="col">Level</th><th scope="col">Status</th><th scope="col">Current</th><th scope="col">Required</th><th scope="col">How to fix</th></tr>
 <?php foreach ($rows as $r): ?>
 <tr><td><?= inst_e($r['name']) ?></td><td><?= inst_e($r['level']) ?></td>
-<td><span class="badge" style="background:<?= inst_e($statusBadge[$r['status']]) ?>"><?= inst_e($r['status']) ?></span></td>
+<td><span class="badge <?= inst_e($statusBadge[$r['status']]) ?>"><?= inst_e($r['status']) ?></span></td>
 <td><?= inst_e($r['current']) ?></td><td><?= inst_e($r['required']) ?></td><td><?= inst_e($r['fix']) ?></td></tr>
-<?php endforeach; ?></table>
+<?php endforeach; ?></table></div>
 <?php if ($blocked): ?><p class="err">Required checks are failing. Fix them above, then reload this page.</p>
 <?php else: ?><p class="ok">This host can run HankoSign<?= in_array('Warn', array_column($rows, 'status'), true) ? ' (with the warnings above)' : '' ?>.</p><?php endif; ?>
 </div>
@@ -483,7 +555,7 @@ code{background:#eef1f6;padding:2px 6px;border-radius:6px;word-break:break-all}
 <p class="muted">You can skip email for now: signing links can be copied manually. One-time codes and reminders need working email. Set up SPF and DKIM in cPanel &gt; Email Deliverability so mail does not land in spam.</p></div>
 
 <div class="card"><h2>Step 6: Extras</h2>
-<label><input type="checkbox" name="seal" value="1" style="width:auto"<?= $d['seal'] === '1' ? ' checked' : '' ?>> Enable self-signed PDF seal (tamper-evidence; trusted display needs a CA certificate)</label>
+<label><input type="checkbox" name="seal" value="1"<?= $d['seal'] === '1' ? ' checked' : '' ?>> Enable self-signed PDF seal (tamper-evidence; trusted display needs a CA certificate)</label>
 <p class="muted">A cron key and encryption keys for two-factor secrets, webhook secrets, DKIM and backups are generated automatically and written only to <code>config.php</code> (permissions 600). After installing you will be shown the exact cPanel cron command.</p></div>
 
 <div class="card"><h2>Step 7: Review and install</h2>
@@ -495,10 +567,10 @@ code{background:#eef1f6;padding:2px 6px;border-radius:6px;word-break:break-all}
 <li>PDF seal: <?= $d['seal'] === '1' ? 'self-signed, on' : 'off' ?></li>
 </ul>
 <p class="muted">Installing writes <code>config.php</code> (never overwriting an existing one), creates the tables and admin account, and protects the storage folder. Then delete <code>install.php</code>.</p>
-<button name="action" value="install"<?= $blocked ? ' disabled' : '' ?>>Install HankoSign</button>
-<?php if ($blocked): ?><p class="muted">Fix the required host checks in step 1 first.</p><?php endif; ?>
+<div class="install-bar"><button name="action" value="install"<?= $blocked ? ' disabled' : '' ?>>Install HankoSign</button>
+<?php if ($blocked): ?><p class="muted">Fix the required host checks in step 1 first.</p><?php endif; ?></div>
 </div>
 </form>
 <?php endif; ?>
 <?php endif; ?>
-</main></body></html>
+</main><script>document.addEventListener("submit",function(ev){var f=ev.target;if(!f||f.dataset.loading)return;var btn=ev.submitter||f.querySelector("button");setTimeout(function(){if(ev.defaultPrevented)return;f.dataset.loading="1";if(btn){btn.classList.add("is-loading");btn.setAttribute("aria-busy","true");}},0);},true);</script></body></html>

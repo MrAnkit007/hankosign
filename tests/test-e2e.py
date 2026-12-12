@@ -1428,7 +1428,7 @@ check("v5 API envelope_view documents", len(_view.get("documents",[]))==2 and _v
 s,url,b=admin.req(f"/index.php?page=envelope&id={_mid}"); h=b.decode()
 s,url,b=admin.req(f"/index.php?page=envelope&id={_mid}",{"csrf":csrf(h),"action":"void"})
 s,url,b=admin.req(f"/index.php?page=envelope&id={_mid}")
-check("v5 guard void completed blocked", "Status: <strong>completed</strong>" in b.decode())
+check("v5 guard void completed blocked", '<span class="badge badge-completed">Completed</span>' in b.decode())  # selector updated 12 Dec 2026: status is now a semantic badge, not "Status: <strong>.."
 # SAML/backup/IDV routes when unconfigured / bad signature
 s,url,b=anon.req("/index.php?page=saml_metadata")
 check("v5 SAML metadata 404 when unconfigured", s==404, f"{s}")

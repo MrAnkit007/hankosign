@@ -12,8 +12,23 @@ if (in_array($page, ['landing','terms','privacy','electronic_signatures','access
     $support = filter_var($supportEmail, FILTER_VALIDATE_EMAIL)
         ? '<a href="mailto:' . e($supportEmail) . '">' . e($supportEmail) . '</a>'
         : 'the organisation that sent you the document';
+    // Landing: who it is for, one action, the security objection answered
+    // above the fold, honest limit stated plainly. No invented claims.
+    $landing = '<section class="sd-hero">' . seal_svg(56)
+      . "<h1>Sign documents online with $org</h1>"
+      . '<p class="sd-lede">For small teams who send agreements to sign and keep the sealed copy. Upload a PDF, place fields, send signing links. Signers need no account, and the documents stay on this organisation\'s own hosting.</p>'
+      . '<div class="sd-actions"><a class="btn" href="index.php?page=login">' . icon('pen') . 'Log in to send a document</a>'
+      . '<a class="btn btn-secondary" href="index.php?page=verify">' . icon('shield') . 'Verify a signed PDF</a></div>'
+      . (setting('allow_signup') === '1' ? '<p class="sd-hero-note">New here? <a href="index.php?page=signup">Create an account</a>.</p>' : '')
+      . '<p class="sd-hero-note">Every step is recorded in a hash-chained audit trail with a certificate, so a signed copy can be checked later. This is a simple electronic signature for everyday agreements, not a qualified/PAdES trusted seal.</p>'
+      . '</section>'
+      . '<div class="sd-points">'
+      . '<div class="sd-point">' . icon('document') . '<h2>Send in minutes</h2><p>Upload a PDF, place signature, date and text fields, and email each signer their own link.</p></div>'
+      . '<div class="sd-point">' . icon('shield') . '<h2>Evidence kept</h2><p>The sealed signed copy, audit certificate and hash chain show who signed, when, and that the file has not changed since.</p></div>'
+      . '<div class="sd-point">' . icon('key') . '<h2>Your data, your server</h2><p>Documents and signer details are stored on this organisation\'s hosting, under its retention setting. Questions: ' . $support . '.</p></div>'
+      . '</div>';
     $pages = [
-      'landing' => ['Sign documents online', "<h1>Sign documents online with $org</h1><p>Upload a PDF, place fields, send signing links, and keep the sealed signed copy with its audit certificate. No account needed to sign.</p><p><a href=\"index.php?page=login\">Log in</a> &middot; <a href=\"index.php?page=verify\">Verify a signed PDF</a> &middot; <a href=\"index.php?page=contact\">Contact</a>" . (setting('allow_signup') === '1' ? ' &middot; <a href="index.php?page=signup">Create account</a>' : '') . "</p>"],
+      'landing' => ['Sign documents online', $landing],
       'terms' => ['Terms', "<h1>Terms of use</h1><p>This service is provided by $org for simple electronic signatures on everyday agreements. By using it you agree to use electronic records and signatures, keep your signing links private, and only sign documents you have read. It is not a qualified/PAdES trusted seal and is not legal advice. Questions: $support.</p>"],
       'privacy' => ['Privacy', "<h1>Privacy policy</h1><p>$org stores the documents you send, signer names and emails, IP addresses, browser details, timestamps and signature images, to provide the signing service and its audit trail. Data is kept on this organisation's hosting and deleted under its retention setting. To request export or erasure of signer data, contact $support.</p>"],
       'electronic_signatures' => ['Electronic signatures', "<h1>About electronic signatures here</h1><p>Signers consent to electronic records, prove access to their email link (and access code / one-time code when set), and sign with a typed or drawn signature. Every step is recorded in a hash-chained audit trail with a certificate. This records a simple electronic signature; documents needing advanced/qualified signatures, wills, court orders or protected health information should not be signed here. Ask a lawyer when it matters.</p>"],
@@ -313,7 +328,7 @@ if ($page === 'prepare' || $page === 'signers_edit' || $page === 'review') {
         layout('Edit signers', '<h1>Edit signers: ' . e($env['title']) . '</h1>' . ($err ? '<div class="err" role="alert">' . e($err) . '</div>' : '')
           . '<p class="muted">Saving clears placed fields (place them again in Prepare) and any access codes left blank below.</p>'
           . '<form method="post">' . csrf_field() . '<label>One per line: group | Name | email | role | access code | kind (signer/approver)<textarea name="signers" rows="5" required>' . e($lines) . '</textarea></label>'
-          . '<button>Save signers</button></form>'); exit;
+          . '<button class="btn-secondary">Save signers</button></form>'); exit;
     }
     // prepare: multi-page preview, click to place, drag markers, save fields
     $err = '';
@@ -406,11 +421,11 @@ if ($page === 'teams') {
         $st = db()->prepare('SELECT u.* FROM users u JOIN team_members tm ON tm.user_id=u.id WHERE tm.team_id=?'); $st->execute([$t['id']]);
         $members = $st->fetchAll();
         $body .= '<h2>' . e($t['name']) . '</h2>' . ($members ? '<ul>' : '<p class="muted">No members yet.</p>');
-        foreach ($members as $u) $body .= '<li>' . e($u['name'] ?? '') . ' &lt;' . e($u['email']) . '&gt; <form method="post" style="display:inline">' . csrf_field()
-          . '<input type="hidden" name="action" value="remove_member"><input type="hidden" name="team_id" value="' . (int)$t['id'] . '"><input type="hidden" name="user_id" value="' . (int)$u['id'] . '"><button>Remove</button></form></li>';
+        foreach ($members as $u) $body .= '<li>' . e($u['name'] ?? '') . ' &lt;' . e($u['email']) . '&gt; <form method="post" >' . csrf_field()
+          . '<input type="hidden" name="action" value="remove_member"><input type="hidden" name="team_id" value="' . (int)$t['id'] . '"><input type="hidden" name="user_id" value="' . (int)$u['id'] . '"><button class="btn-secondary">Remove</button></form></li>';
         $body .= ($members ? '</ul>' : '') . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="add_member"><input type="hidden" name="team_id" value="' . (int)$t['id'] . '"><label>Add user<select name="user_id">';
         foreach ($users as $u) $body .= '<option value="' . (int)$u['id'] . '">' . e($u['email']) . '</option>';
-        $body .= '</select></label><button>Add to team</button></form>'
+        $body .= '</select></label><button class="btn-secondary">Add to team</button></form>'
           . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="delete_team"><input type="hidden" name="team_id" value="' . (int)$t['id'] . '"><button class="danger">Delete team</button></form>';
     }
     $body .= '<h2>New team</h2><form method="post">' . csrf_field() . '<input type="hidden" name="action" value="create_team"><label>Team name<input name="name" maxlength="255" required></label><button>Create team</button></form>';
@@ -455,11 +470,11 @@ if ($page === 'webhooks') {
       . '<label>Endpoint URL<input name="webhook_url" type="url" inputmode="url" value="' . e(setting('webhook_url')) . '" placeholder="https://example.com/hook"></label>'
       . '<p class="sd-hint">Use https in production. Blank turns webhooks off.</p>'
       . '<label>Secret (blank keeps current)<input name="webhook_secret" type="password" autocomplete="off"></label><button>Save endpoint</button></form>'
-      . '<form method="post" style="display:inline">' . csrf_field() . '<input type="hidden" name="action" value="test_ping"><button>Send test ping</button></form> '
-      . '<form method="post" style="display:inline">' . csrf_field() . '<input type="hidden" name="action" value="rotate_secret"><button>Rotate secret</button></form>'
+      . '<form method="post" >' . csrf_field() . '<input type="hidden" name="action" value="test_ping"><button class="btn-secondary">Send test ping</button></form> '
+      . '<form method="post" >' . csrf_field() . '<input type="hidden" name="action" value="rotate_secret"><button class="btn-secondary">Rotate secret</button></form>'
       . '<h2>Deliveries (latest 50)</h2>'
       . ($rows ? '<div class="sd-table-wrap"><table><tr><th scope="col">Event</th><th scope="col">Envelope</th><th scope="col">Status</th><th scope="col">Attempts</th><th scope="col">Created</th><th scope="col">Next retry</th><th scope="col">Last error</th><th scope="col"><span class="sd-sr-only">Action</span></th></tr>' : '<div class="sd-empty"><p>No deliveries yet. Send a test ping to check the endpoint.</p></div>');
-    foreach ($rows as $r) $body .= '<tr><td>' . e($r['event']) . '</td><td>' . e($r['envelope_id'] ?? '-') . '</td><td><span class="badge">' . e($r['status']) . '</span></td><td>' . (int)$r['attempts'] . '</td><td>' . e($r['created_at']) . '</td><td>' . e($r['next_retry_at'] ?? '-') . '</td><td>' . e($r['last_error'] ?? '-') . '</td>'
+    foreach ($rows as $r) $body .= '<tr><td>' . e($r['event']) . '</td><td>' . e($r['envelope_id'] ?? '-') . '</td><td>' . status_badge((string)$r['status']) . '</td><td>' . (int)$r['attempts'] . '</td><td>' . e($r['created_at']) . '</td><td>' . e($r['next_retry_at'] ?? '-') . '</td><td>' . e($r['last_error'] ?? '-') . '</td>'
       . '<td><form method="post">' . csrf_field() . '<input type="hidden" name="action" value="resend"><input type="hidden" name="delivery_id" value="' . (int)$r['id'] . '"><button class="secondary">Resend</button></form></td></tr>';
     layout('Webhooks', $body . ($rows ? '</table></div>' : '')); exit;
 }
@@ -493,7 +508,7 @@ if ($page === 'signer_data') {
         fclose($out); exit;
     }
     $body = '<h1>Signer data</h1><p>Export or erase everything held about a signer email address.</p>'
-      . '<form method="get"><input type="hidden" name="page" value="signer_data"><label>Signer email<input name="email" type="email" value="' . e($email) . '" required></label><button>Look up</button></form>';
+      . '<form method="get"><input type="hidden" name="page" value="signer_data"><label>Signer email<input name="email" type="email" value="' . e($email) . '" required></label><button class="btn-secondary">Look up</button></form>';
     if ($email !== '') {
         $st = db()->prepare('SELECT s.*, e.title FROM signers s JOIN envelopes e ON e.id=s.envelope_id WHERE lower(s.email)=lower(?)');
         $st->execute([$email]); $rows = $st->fetchAll();
@@ -523,7 +538,7 @@ if ($page === 'audit_log') {
     }
     $body = '<h1>Admin audit log</h1>'
       . '<form method="get" class="sd-search"><input type="hidden" name="page" value="audit_log"><label class="sd-sr-only" for="audit-q">Search audit log</label>'
-      . '<input id="audit-q" name="q" type="search" value="' . e($q) . '" placeholder="Search actor, event or detail"><button>Search</button></form>'
+      . '<input id="audit-q" name="q" type="search" value="' . e($q) . '" placeholder="Search actor, event or detail"><button class="btn-secondary">Search</button></form>'
       . '<h2>System events</h2>'
       . ($sys ? '<div class="sd-table-wrap"><table><tr><th scope="col">When (UTC)</th><th scope="col">Actor</th><th scope="col">Event</th><th scope="col">Detail</th></tr>' : '<p class="muted">No system events' . ($q !== '' ? ' match that search' : '') . '.</p>');
     foreach ($sys as $r) $body .= '<tr><td>' . e($r['created_at']) . '</td><td>' . e($r['actor'] ?? '') . '</td><td>' . e($r['event']) . '</td><td>' . e($r['detail'] ?? '') . '</td></tr>';

@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * HankoSign inline SVG icons — hand-drawn 24x24 stroke icons in the
  * open-source (Lucide/Feather) style: stroke="currentColor", fill="none",
- * stroke-width 2, round caps/joins. No emoji, no icon font, no external
+ * stroke-width 1.5, round caps/joins. No emoji, no icon font, no external
  * request, so they work on shared hosting and inherit link/button colour
  * in both light and dark themes.
  *
@@ -55,7 +55,7 @@ function icon(string $name, string $class = 'sd-icon'): string
     // width/height attributes: without them an SVG with no CSS renders at
     // the replaced-element default (300x150), e.g. if theme.css 404s.
     return '<svg class="' . $cls . '" width="24" height="24" viewBox="0 0 24 24" fill="none"'
-        . ' stroke="currentColor" stroke-width="2" stroke-linecap="round"'
+        . ' stroke="currentColor" stroke-width="1.5" stroke-linecap="round"'
         . ' stroke-linejoin="round" aria-hidden="true" focusable="false">'
         . $paths[$name] . '</svg>';
 }

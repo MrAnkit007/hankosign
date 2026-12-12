@@ -245,7 +245,7 @@ function set_setting(string $k, string $v): void {
     else db()->prepare('INSERT INTO settings (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v')->execute([$k,$v]);
 }
 function org_name(): string { return setting('org_name', (string)cfg()['app_name']); }
-function brand_color(): string { $c=setting('brand_color','#111111'); return preg_match('/^#[0-9a-fA-F]{6}$/',$c)?$c:'#111111'; }
+function brand_color(): string { $c=setting('brand_color','#c82027'); return preg_match('/^#[0-9a-fA-F]{6}$/',$c)?$c:'#c82027'; }
 
 function now(): string { return gmdate('Y-m-d H:i:s'); }
 function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); } // SUBSTITUTE: invalid UTF-8 must not blank the value
