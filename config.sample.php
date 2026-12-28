@@ -27,7 +27,7 @@ return [
     // the web root, storage/.htaccess + the root .htaccess deny web access
     // on Apache — but nginx ignores .htaccess, so there it MUST be outside.
     'storage_dir' => __DIR__ . '/storage',
-    'app_name' => 'HankoSign (shared hosting)',
+    'app_name' => 'Document signing',
     // Public base URL, no trailing slash, e.g. 'https://example.com/sign'.
     // Set this in production: signing/download links in emails are built
     // from it. Empty = auto-detect from the request Host header, which is
@@ -48,6 +48,16 @@ return [
     'smtp_user' => '', // usually the full mailbox address
     'smtp_pass' => '',
     'smtp_secure' => 'tls', // tls | ssl | none
+    // Brevo HTTP API (recommended when hosting blocks outbound SMTP ports).
+    // Create an API key (starts xkeysib-) in Brevo > Settings > SMTP & API >
+    // API keys. When set, mail is sent over HTTPS via api.brevo.com and
+    // SMTP settings above are ignored; leave empty to use SMTP/PHP mail().
+    // mail_from must be a verified Brevo sender / authenticated domain.
+    // With Brevo, authentication is handled by your Brevo-authenticated
+    // domain (DKIM/SPF/DMARC set up in Brevo), so the in-app Sending
+    // domains (DKIM) page is optional and is not used for Brevo mail; it
+    // only signs mail sent through SMTP or PHP mail().
+    'brevo_api_key' => '',
 
     // ---- Cron / limits --------------------------------------------------
     // Long random secret (32+ chars). Required for cron.php (empty = cron
@@ -87,8 +97,8 @@ return [
     'seal_pkcs12_file' => '',
     'seal_pkcs12_password' => '',
     // Self-signed certificate identity (ignored in pkcs12/pem modes).
-    'seal_cn' => 'HankoSign Seal',
-    'seal_org' => 'HankoSign',
+    'seal_cn' => '', // blank = organisation name + Seal
+    'seal_org' => '', // blank = organisation name
     'seal_country' => 'AU', // 2-letter country code
     'seal_email' => '',
     'seal_days' => 1095,        // self-signed cert validity in days
@@ -189,10 +199,26 @@ return [
     'dkim_enabled' => true, 'dkim_encryption_key' => '',
     'dkim_encryption_key_previous' => '', 'dkim_allow_plaintext_key' => false,
     'dkim_spf_include' => '', 'dkim_dmarc_rua' => '',
-    'app_version' => '6.0.0',
-    'update_feed_url' => '', // '' = update checking OFF (no phone-home)
+    'app_version' => '6.1.2',
+    // Legacy update feed: superseded by GitHub Releases below. Leave ''
+    // (off, no phone-home); only set it if you already run a signed feed.
+    'update_feed_url' => '',
     'update_public_key_pem' => '', 'update_public_key_file' => '',
     'update_allow_http_loopback' => false, // TEST ONLY
+    // GitHub Releases auto-update (docs/AUTO-UPDATE.md), the only update
+    // path. Off by default; the default source is MrAnkit007/hankosign.
+    // Admin-triggered check + one-click update in Settings; daily cron
+    // check emails admins; auto-apply is a separate admin toggle, off by
+    // default and off whenever the setting has never been saved.
+    // Related Settings defaults seeded by the installer (database
+    // settings, not config keys): retention_days 0 = keep completed
+    // documents forever, session_timeout_minutes 480 = 8 hours.
+    'github_update_enabled' => false,
+    'github_update_owner' => 'MrAnkit007', 'github_update_repo' => 'hankosign',
+    'github_update_token' => '', // private repos only; keep config.php 600
+    'github_update_webhook_secret' => '', // '' = webhook endpoint disabled
+    'github_update_allow_prerelease' => false,
+    'github_update_max_zip_mb' => 64,
     'service_test_timeout_seconds' => 10,
     'service_test_allow_http_loopback' => false,
     'service_test_allow_private_endpoints' => false, // trusted LAN only

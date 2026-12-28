@@ -77,11 +77,13 @@ $expired = 0;
 $dueExp = $pdo->prepare("SELECT * FROM envelopes WHERE status='sent' AND expires_at IS NOT NULL AND expires_at<? ORDER BY expires_at,id LIMIT 50");
 $dueExp->execute([$now]);
 foreach ($dueExp->fetchAll() as $env) {
-    $claim = $pdo->prepare("UPDATE envelopes SET status='expired' WHERE id=? AND status='sent' AND expires_at IS NOT NULL AND expires_at<?");
-    $claim->execute([$env['id'], $now]);
-    if ($claim->rowCount() === 0) continue; // deadline moved / already handled
+    // sent -> expired, conditional on the deadline still being past.
+    $claim = sm_envelope_transition($pdo, (int)$env['id'], 'expired', 'cron',
+        'deadline ' . $env['expires_at'] . ' UTC passed',
+        ['action' => 'expire', 'expected_from' => 'sent',
+         'where_sql' => 'expires_at IS NOT NULL AND expires_at<?', 'where_params' => [$now]]);
+    if (!$claim['ok']) continue; // deadline moved / already handled
     $expired++;
-    audit((int) $env['id'], 'expired', 'deadline ' . $env['expires_at'] . ' UTC passed');
     $ownerSt = $pdo->prepare('SELECT name,email FROM users WHERE id=?');
     $ownerSt->execute([$env['created_by']]);
     $owner = $ownerSt->fetch();
@@ -130,13 +132,15 @@ foreach ($envs->fetchAll() as $env) {
         if ($lastTs === false) $lastTs = strtotime($env['created_at'] . ' UTC') ?: $nowTs;
         $lastTs = max($lastTs, strtotime($env['created_at'] . ' UTC') ?: $lastTs);
         if ($lastTs > $nowTs - $interval) continue;
-        $claim = $pdo->prepare('UPDATE signers SET last_reminded_at=? WHERE id=? AND status='
-            . "'pending' AND (last_reminded_at=? OR (last_reminded_at IS NULL AND ? IS NULL))");
-        $claim->execute([$now, $s['id'], $s['last_reminded_at'], $s['last_reminded_at']]);
-        if ($claim->rowCount() === 0) continue; // signed, or another run claimed them
+        $claim = sm_signer_transition($pdo, (int)$s['id'], 'notified', 'cron', '',
+            ['action' => 'reminder_claim', 'audit_event' => false,
+             'extra_set' => ['last_reminded_at' => $now],
+             'where_sql' => '(last_reminded_at=? OR (last_reminded_at IS NULL AND ? IS NULL))',
+             'where_params' => [$s['last_reminded_at'], $s['last_reminded_at']]]);
+        if (!$claim['ok']) continue; // signed, or another run claimed them
         $reminderAttempts++;
         $token = issue_token((int) $s['id']); // new link; old one stops working
-        if (notify_signer($env, $s, $token)) {
+        if (notify_signer($env, $s, $token, 'reminder', true)) {
             $reminded++;
             audit((int) $env['id'], 'reminder', $s['email']);
         } else {
@@ -144,8 +148,12 @@ foreach ($envs->fetchAll() as $env) {
             // signer is not stranded, and keep last_reminded_at as the
             // attempt time so a broken mail setup is retried after the
             // interval, not on every cron run.
-            $pdo->prepare('UPDATE signers SET token_hash=?, token_expires=? WHERE id=?')
-                ->execute([$s['token_hash'], $s['token_expires'], $s['id']]);
+            // Compensation: restore the previous link (still pending ->
+            // notified; the token values are the pre-claim ones).
+            sm_signer_transition($pdo, (int)$s['id'], 'notified', 'cron', '',
+                ['action' => 'reminder_token_restore', 'audit_event' => false,
+                 'extra_set' => ['token_hash' => $s['token_hash'],
+                                 'token_expires' => $s['token_expires']]]);
             audit((int) $env['id'], 'reminder_failed', $s['email']);
         }
     }
@@ -159,9 +167,12 @@ $retried = 0;
 $due = $pdo->prepare("SELECT id FROM webhook_deliveries WHERE status='pending' AND next_retry_at IS NOT NULL AND next_retry_at<=? ORDER BY id LIMIT 50");
 $due->execute([$now]);
 foreach ($due->fetchAll() as $d) {
-    $lease = $pdo->prepare("UPDATE webhook_deliveries SET next_retry_at=? WHERE id=? AND status='pending' AND next_retry_at IS NOT NULL AND next_retry_at<=?");
-    $lease->execute([gmdate('Y-m-d H:i:s', $nowTs + 600), $d['id'], $now]);
-    if ($lease->rowCount() === 0) continue;
+    $lease = sm_webhook_transition($pdo, (int)$d['id'], 'retrying', 'cron', '',
+        ['action' => 'webhook_lease',
+         'extra_set' => ['next_retry_at' => gmdate('Y-m-d H:i:s', $nowTs + 600)],
+         'where_sql' => 'next_retry_at IS NOT NULL AND next_retry_at<=?',
+         'where_params' => [$now]]);
+    if (!$lease['ok']) continue;
     webhook_attempt((int) $d['id']);
     $retried++;
 }
@@ -174,13 +185,18 @@ $deleted = 0;
 $dueDel = $pdo->prepare("SELECT * FROM envelopes WHERE delete_after IS NOT NULL AND delete_after<=? AND status<>'deleted' ORDER BY delete_after,id LIMIT 100");
 $dueDel->execute([$now]);
 foreach ($dueDel->fetchAll() as $env) {
-    $claim = $pdo->prepare("UPDATE envelopes SET status='deleted', deleted_at=? WHERE id=?"
-        . " AND status<>'deleted' AND delete_after IS NOT NULL AND delete_after<=?");
-    $claim->execute([$now, $env['id'], $now]);
-    if ($claim->rowCount() === 0) continue; // cancelled or already deleted
+    $claim = sm_envelope_transition($pdo, (int)$env['id'], 'deleted', 'cron', '',
+        ['action' => 'scheduled_delete', 'via' => 'scheduled_delete', 'audit_event' => false,
+         'extra_set' => ['deleted_at' => $now],
+         'where_sql' => 'delete_after IS NOT NULL AND delete_after<=?',
+         'where_params' => [$now]]);
+    if (!$claim['ok']) continue; // cancelled or already deleted
     if (!cron_delete_files($pdo, $env)) {
-        $pdo->prepare("UPDATE envelopes SET status=?, deleted_at=? WHERE id=? AND status='deleted' AND delete_after=?")
-            ->execute([$env['status'], $env['deleted_at'], $env['id'], $env['delete_after']]);
+        // Compensation rollback of this run's claim (only exit from deleted).
+        sm_envelope_transition($pdo, (int)$env['id'], (string)$env['status'], 'cron', '',
+            ['action' => 'deletion_rollback', 'via' => 'deletion_rollback', 'audit_event' => false,
+             'extra_set' => ['deleted_at' => $env['deleted_at']],
+             'where_sql' => 'delete_after=?', 'where_params' => [$env['delete_after']]]);
         audit((int) $env['id'], 'deletion_failed', 'scheduled deletion could not remove files; will retry');
         continue;
     }
@@ -190,25 +206,34 @@ foreach ($dueDel->fetchAll() as $env) {
     $deleted++;
 }
 
-// Retention: completed envelopes older than retention_days setting
-// (0 = keep). Part 11 retention lock: no timer deletion while Part 11
-// mode is on (re-checked per envelope in case it is switched on
-// mid-run). Same claim/rollback pattern as scheduled deletions.
+// Retention: completed envelopes older than the retention_days setting.
+// 0, empty, negative or non-numeric means keep forever: cron never
+// deletes on those values (hankosign_retention_days() in
+// v6_sbom_update.php is the shared definition Settings also uses).
+// Only 1 or more enables timer deletion. Part 11 retention lock: no
+// timer deletion while Part 11 mode is on (re-checked per envelope in
+// case it is switched on mid-run). Same claim/rollback pattern as
+// scheduled deletions.
 $retentionDeleted = 0;
-$retDays = (int) setting('retention_days', '0');
-if ($retDays > 0) {
+$retDays = hankosign_retention_days(setting('retention_days', '0'));
+if ($retDays >= 1) {
     $cutoff = gmdate('Y-m-d H:i:s', $nowTs - min($retDays, 36500) * 86400);
     $old = $pdo->prepare("SELECT * FROM envelopes WHERE status='completed' AND completed_at IS NOT NULL AND completed_at<? ORDER BY completed_at,id LIMIT 100");
     $old->execute([$cutoff]);
     foreach ($old->fetchAll() as $env) {
         if (setting('part11_mode') === '1') break;
-        $claim = $pdo->prepare("UPDATE envelopes SET status='deleted', deleted_at=? WHERE id=?"
-            . " AND status='completed' AND completed_at IS NOT NULL AND completed_at<?");
-        $claim->execute([$now, $env['id'], $cutoff]);
-        if ($claim->rowCount() === 0) continue;
+        $claim = sm_envelope_transition($pdo, (int)$env['id'], 'deleted', 'cron', '',
+            ['action' => 'retention_delete', 'via' => 'retention_delete', 'audit_event' => false,
+             'expected_from' => 'completed',
+             'extra_set' => ['deleted_at' => $now],
+             'where_sql' => 'completed_at IS NOT NULL AND completed_at<?',
+             'where_params' => [$cutoff]]);
+        if (!$claim['ok']) continue;
         if (!cron_delete_files($pdo, $env)) {
-            $pdo->prepare("UPDATE envelopes SET status='completed', deleted_at=? WHERE id=? AND status='deleted'")
-                ->execute([$env['deleted_at'], $env['id']]);
+            sm_envelope_transition($pdo, (int)$env['id'], 'completed', 'cron', '',
+                ['action' => 'deletion_rollback', 'via' => 'deletion_rollback',
+                 'audit_event' => false,
+                 'extra_set' => ['deleted_at' => $env['deleted_at']]]);
             audit((int) $env['id'], 'deletion_failed', 'retention deletion could not remove files; will retry');
             continue;
         }
@@ -241,4 +266,8 @@ if ($backupInterval > 0 && !empty(cfg()['backup_enabled'])) {
         } catch (Throwable $ex) { $v5Notes[] = 'cloud_backup_failed'; error_log('HankoSign cloud backup: ' . $ex->getMessage()); }
     }
 }
+// GitHub Releases update check: at most daily, emails admins about a new
+// version, applies only if an admin enabled auto-apply (default off).
+try { $v5Notes[] = gh_update_cron_daily(); }
+catch (Throwable $ex) { $v5Notes[] = 'github_update_failed'; error_log('HankoSign github update cron: ' . $ex->getMessage()); }
 echo "expired=$expired reminded=$reminded webhook_retried=$retried deleted=$deleted retention_deleted=$retentionDeleted" . ($v5Notes ? ' ' . implode(' ', $v5Notes) : '') . "\n";

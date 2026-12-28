@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1555 512" role="img" aria-label="HankoSign">
+  <title>HankoSign</title>
+  <g transform="translate(0 0) scale(1.0)"><rect x="36" y="36" width="440" height="440" rx="110" fill="#C82027"/><g fill="none" stroke="#FFFFFF" stroke-linecap="round"><path d="M170 140 V372" stroke-width="48"/><path d="M342 140 V372" stroke-width="48"/><path d="M170 278 C240 314 312 300 394 202" stroke-width="42"/></g></g><text x="560" y="318" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="150" font-weight="700" letter-spacing="-3"><tspan fill="#16283F">Hanko</tspan><tspan fill="#C82027">Sign</tspan></text>
+</svg>
