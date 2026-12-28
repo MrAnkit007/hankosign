@@ -121,13 +121,13 @@ foreach ($envs->fetchAll() as $env) {
     foreach (waiting_on((int) $env['id']) as $s) {
         if ($reminderAttempts >= 100) break;
         // Age from the last reminder, else from when this signer's link
-        // was issued (token_expires minus token_days), else envelope
+        // was issued (token_expires minus the envelope's token_days), else envelope
         // creation. Using creation alone would remind a sequential
         // signer immediately after their group is activated.
         $lastTs = $s['last_reminded_at'] ? strtotime($s['last_reminded_at'] . ' UTC') : false;
         if ($lastTs === false && !empty($s['token_hash']) && !empty($s['token_expires'])) {
             $issued = strtotime($s['token_expires'] . ' UTC');
-            if ($issued !== false) $lastTs = $issued - (int) cfg()['token_days'] * 86400;
+            if ($issued !== false) $lastTs = $issued - envelope_token_days($env) * 86400;
         }
         if ($lastTs === false) $lastTs = strtotime($env['created_at'] . ' UTC') ?: $nowTs;
         $lastTs = max($lastTs, strtotime($env['created_at'] . ' UTC') ?: $lastTs);

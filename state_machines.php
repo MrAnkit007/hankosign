@@ -364,7 +364,7 @@ function sm_envelope_transition(PDO $pdo, int $id, string $to, string $actor,
         [$sets, $params, $err] = sm__extra_set($opts['extra_set'] ?? [],
             ['completed_at', 'deleted_at', 'delete_after', 'expires_at', 'deadline_days',
              'reminder_days', 'signed_name', 'signed_sha256', 'cert_name', 'cert_sha256',
-             'stored_name']);
+             'stored_name', 'token_days']);
         if ($err !== null) {
             return sm_result(false, 'SM_BAD_EXTRA_SET', $err, 500,
                 'envelope', $action, $from, $to, $actor, ['id' => $id]);

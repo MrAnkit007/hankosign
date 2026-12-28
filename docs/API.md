@@ -159,7 +159,7 @@ or admin key is required.
 | GET | `me` | read | Current API user and key scope. |
 | GET | `list` | read | Envelopes visible to the key's user. Optional `status` filter (`draft`, `sent`, `completed`, `declined`, `voided`, `expired`), `limit`, `offset`. |
 | POST | *(none)* | write | Create an envelope; see below. Idempotency-Key supported. |
-| GET | `?id=<id>` | read | One envelope: status, signers, documents, who it is waiting on. |
+| GET | `?id=<id>` | read | One envelope: status, signers, documents, who it is waiting on, plus `deadline_days`, `allow_delegate` and the effective `token_days`. |
 | GET | `events&id=<id>` | read | Audit events plus `audit_chain_intact`. Signer IP addresses are only shown to the owner/admin. This is the audit download; there is no separate audit file. |
 | GET | `files&id=<id>&kind=signed\|cert\|original` | read | Download a PDF. `signed`/`cert` only once completed. `doc=<index>` selects a document for `original`. |
 | POST | `send&id=<id>` | write | Send a draft. Returns `signing_links`. Idempotency-Key supported. |
@@ -192,9 +192,12 @@ Multipart `POST api.php`:
 | `reminder_days` | 0–30, default 0 (never). |
 | `require_otp` | Truthy to require an emailed one-time code. |
 | `draft` | Truthy to save a draft instead of sending. |
+| `allow_delegate` | `0` or `1`, **default `1`** (kept for compatibility with existing callers). `1` lets a signer reassign the document to someone else ("Assign to someone else" on the signing page, and the `delegate` action). Send `0` when the signer's identity is fixed — for example staff onboarding — so the document cannot be handed to a different person. Anything other than `0`/`1` (or `true`/`false`) is `422`. |
+| `token_days` | Signing-link lifetime in days, 1–90. Default: `max(token_days config, deadline_days)` — the config default is 14, so `max(14, deadline_days)` out of the box. An explicit value below `deadline_days` is raised to `deadline_days`, so a link never expires before the envelope deadline. The resolved value is stored on the envelope and also applies to reminder, reissued and delegated links. |
 | `email_subject`, `email_message` | Optional invitation wording. |
 
-Returns `201 {"id", "title", "status", "signing_links"}` where
+Returns `201 {"id", "title", "status", "signing_links",
+"allow_delegate", "deadline_days", "token_days"}` where
 `signing_links` maps the first group's signer emails to their links
 (empty for drafts). The envelope owner is the key's user and the
 webhook is the key's webhook; owner/status/webhook fields in the
@@ -217,11 +220,12 @@ single-use: creating an envelope from an upload consumes it.
 | Method | Action | Scope | Notes |
 |--------|--------|-------|-------|
 | GET | `templates` | read | Templates (own; administrators see all), paginated. |
-| GET | `template&id=<id>` | read | One template: roles, fields summary, documents, created_at (owner/admin). |
+| GET | `template&id=<id>` | read | One template: roles, fields (including each field's prefill `default` and `options`), documents, created_at (owner/admin). |
+| GET | `template_pdf&id=<id>&doc=<index>` | read | Download a template's stored PDF (owner/admin). `doc` is the 0-based `doc_index` from the template detail, default `0`. Returns the PDF bytes only — no signing links or secrets. Unknown template/document (or another owner's template) is `404`. |
 | POST | `template_create` | write | Multipart `pdf`, `name`, `roles_json`, `fields_json`. Roles are 1–50 objects `{name, group?, kind?}`; field `signer` is the 1-based role index. Returns `201 {"id", "name"}`. Idempotency-Key supported. |
 | POST | `template_update&id=<id>` | write | JSON `{name?, roles?, fields?}` (or `roles_json`/`fields_json`). Omitted parts keep their current values; the result is validated as a whole. Returns the template detail. |
 | DELETE | `template&id=<id>` | write | Delete a template (owner/admin). Returns `409` while direct links reference it; retry with `force=1` to delete those links too. Envelopes already created from it are unaffected. `action=template_delete` is an alias. |
-| POST | `template_envelope&template_id=<id>` | write | Create an envelope from a template. JSON `{signers, title?, deadline_days?, draft?, email_subject?, email_message?}`; `signers` fills every role in order, and each role's group/kind come from the template. Idempotency-Key supported. |
+| POST | `template_envelope&template_id=<id>` | write | Create an envelope from a template. JSON `{signers, title?, deadline_days?, draft?, email_subject?, email_message?, allow_delegate?, token_days?}` (`allow_delegate`/`token_days` as on create above); `signers` fills every role in order, and each role's group/kind come from the template. Returns the resolved `allow_delegate`/`deadline_days`/`token_days`. Idempotency-Key supported. |
 | POST | `bulk_send` | write | Send one envelope per row from a template; see below. Idempotency-Key supported. |
 
 #### Bulk send
@@ -229,6 +233,7 @@ single-use: creating an envelope from an upload consumes it.
 ```json
 POST api.php?action=bulk_send
 {"template_id": 12, "title": "Agreement", "deadline_days": 30,
+ "allow_delegate": 0, "token_days": 45,
  "rows": [
    {"name": "Alex Example", "email": "alex@example.com"},
    {"title": "Agreement for Sam",
@@ -237,7 +242,9 @@ POST api.php?action=bulk_send
  ]}
 ```
 
-Each row either gives `name`/`email` for the first role (plus optional
+The batch-level `allow_delegate` (default `1`) and `token_days`
+(default `max(14, deadline_days)`) work as on create above and apply
+to every envelope in the batch. Each row either gives `name`/`email` for the first role (plus optional
 `fallback_signers` for the remaining roles, in order) or a `signers`
 array aligned to all roles. A row `title` overrides the batch `title`.
 At most 100 rows per batch. Invalid rows are skipped and reported,
@@ -269,7 +276,9 @@ Create body: `template_id` (required), `role_index` (0-based, default
 hashed), `fallback_signers` for every other role (an object keyed by
 role index, a list aligned to all roles, or a list for the other roles
 in order), plus optional `deadline_days`, `reminder_days`,
-`require_otp`, `email_subject`, `email_message`, `allow_delegate`.
+`require_otp`, `email_subject`, `email_message`, `allow_delegate`,
+`token_days` (both as on create above; stored with the link and
+applied to every envelope it starts).
 The template must be sendable (for example every signer role needs a
 signature field) or creation is refused with `422`.
 

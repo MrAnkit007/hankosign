@@ -6,7 +6,7 @@ declare(strict_types=1);
 // Compat: POST multipart create, GET ?id= status.
 // Expanded actions: me,list,events,templates,webhook_deliveries,files,openapi,
 // remind,void,send,template_envelope,uploads, DELETE envelope.
-// Completion actions: template,template_create,direct_links,direct_link_create,
+// Completion actions: template,template_pdf,template_create,direct_links,direct_link_create,
 // direct_link_disable,direct_link_enable,signers,delegate,attachments,
 // attachment,comments,comment,detect_fields,fill_save,fill_convert,fills.
 // See docs/API.md.
@@ -68,7 +68,7 @@ if ($action === 'openapi') {
      'paths'=>[
      '/api.php?action=me'=>['get'=>$op('Current API user and key scope')],
      '/api.php?action=list'=>['get'=>$op('List envelopes (status, limit 1-100, offset)')],
-     '/api.php'=>['post'=>$op('Create and send envelope (multipart pdf|upload_id,title,signers_json,fields_json,copy_recipients_json,deadline_days,reminder_days,require_otp,draft)', true)],
+     '/api.php'=>['post'=>$op('Create and send envelope (multipart pdf|upload_id,title,signers_json,fields_json,copy_recipients_json,deadline_days,reminder_days,require_otp,draft,allow_delegate 0|1 default 1,token_days 1-90 default max(14,deadline_days))', true)],
      '/api.php?id={id}'=>['get'=>$op('Envelope status')],
      '/api.php?action=events&id={id}'=>['get'=>$op('Audit events (limit, offset)')],
      '/api.php?action=files&id={id}&kind=signed|cert|original'=>['get'=>$op('Download file (signed/cert only when completed)')],
@@ -76,14 +76,15 @@ if ($action === 'openapi') {
      '/api.php?action=void&id={id}'=>['post'=>$op('Void a sent, draft or expired envelope', true)],
      '/api.php?action=send&id={id}'=>['post'=>$op('Send draft', true)],
      '/api.php?action=templates'=>['get'=>$op('List templates (limit, offset)')],
-     '/api.php?action=template_envelope&template_id={id}'=>['post'=>$op('Create from template (JSON signers,title,deadline_days,draft)', true)],
+     '/api.php?action=template_envelope&template_id={id}'=>['post'=>$op('Create from template (JSON signers,title,deadline_days,draft,allow_delegate 0|1 default 1,token_days 1-90 default max(14,deadline_days))', true)],
      '/api.php?action=uploads'=>['post'=>$op('Upload PDF for later use (multipart pdf, or JSON filename+content_base64; single-use upload_id)', true)],
      '/api.php?action=webhook_deliveries'=>['get'=>$op('Webhook delivery log for accessible envelopes (limit, offset)')],
      '/api.php?action=envelope&id={id}'=>['delete'=>$op('Schedule deletion (owner/admin only)', true)],
-     '/api.php?action=template&id={id}'=>['get'=>$op('Template detail: roles, fields summary, documents (owner/admin)')],
+     '/api.php?action=template&id={id}'=>['get'=>$op('Template detail: roles, fields (incl. default/options), documents (owner/admin)')],
+     '/api.php?action=template_pdf&id={id}&doc={doc}'=>['get'=>$op('Download a template document PDF (owner/admin; doc is the 0-based document index, default 0)')],
      '/api.php?action=template_create'=>['post'=>$op('Create template (multipart pdf,name,roles_json,fields_json; Idempotency-Key supported)', true)],
      '/api.php?action=direct_links'=>['get'=>$op('List direct links (own/admin; limit, offset, template_id; no token hashes)')],
-     '/api.php?action=direct_link_create'=>['post'=>$op('Create direct link (JSON template_id,label,envelope_title,role_index,expires_days|expires_at,max_uses,access_code,fallback_signers; url returned once; Idempotency-Key supported)', true)],
+     '/api.php?action=direct_link_create'=>['post'=>$op('Create direct link (JSON template_id,label,envelope_title,role_index,expires_days|expires_at,max_uses,access_code,fallback_signers,allow_delegate,token_days; url returned once; Idempotency-Key supported)', true)],
      '/api.php?action=direct_link_disable&id={id}'=>['post'=>$op('Disable a direct link (link creator, template owner, or admin)', true)],
      '/api.php?action=direct_link_enable&id={id}'=>['post'=>$op('Re-enable a direct link (link creator, template owner, or admin)', true)],
      '/api.php?action=signers&id={id}'=>['get'=>$op('Envelope signers with status/group/role/kind/signed_at/viewed_at (no tokens or codes)')],
@@ -101,7 +102,7 @@ if ($action === 'openapi') {
         'delete'=>$op('Delete a pending upload and its file (owner only)', true)],
      '/api.php?action=template_update&id={id}'=>['post'=>$op('Update template name/roles/fields (JSON; owner/admin)', true)],
      '/api.php?action=template_delete&id={id}'=>['delete'=>$op('Delete template (owner/admin; 409 while direct links reference it unless force=1)', true)],
-     '/api.php?action=bulk_send'=>['post'=>$op('Bulk send from template (JSON template_id,rows,title,deadline_days; max 100 rows; Idempotency-Key supported)', true)],
+     '/api.php?action=bulk_send'=>['post'=>$op('Bulk send from template (JSON template_id,rows,title,deadline_days,allow_delegate,token_days; max 100 rows; Idempotency-Key supported)', true)],
      '/api.php?action=host_session&id={id}'=>['post'=>$op('In-person signing: returns signing_links (host session itself is browser-bound; optional signer_id)', true)],
      '/api.php?action=verify'=>['post'=>$op('Verify by hash (JSON sha256 or multipart pdf; read scope is enough)')]]]);
 }
@@ -152,7 +153,8 @@ function api_is_owner_or_admin(array $env): bool { global $apiUser;
   return ($apiUser['role']??'')==='admin' || (int)$env['created_by']===(int)$apiUser['id']; }
 function envelope_view(array $env): array {
   $signers=array_map(fn($s)=>['name'=>$s['name'],'email'=>$s['email'],'group'=>(int)$s['ord'],'role'=>$s['role_label'],'kind'=>$s['kind']??'signer','status'=>$s['status'],'signed_at'=>$s['signed_at']],get_signers((int)$env['id']));
-  return ['id'=>(int)$env['id'],'title'=>$env['title'],'status'=>$env['status'],'created_at'=>$env['created_at'],'expires_at'=>$env['expires_at'],'completed_at'=>$env['completed_at']??null,'signed_sha256'=>$env['signed_sha256'],'signers'=>$signers,'documents'=>array_map(fn($d)=>['doc_index'=>(int)$d['doc_index'],'original_name'=>$d['original_name'],'sha256'=>$d['sha256'],'page_count'=>(int)($d['page_count']??0),'source_kind'=>$d['source_kind']??'pdf'],v5doc_list_documents(db(),(int)$env['id'])),'waiting_on'=>array_map(fn($s)=>$s['email'],waiting_on((int)$env['id']))]; }
+  return ['id'=>(int)$env['id'],'title'=>$env['title'],'status'=>$env['status'],'created_at'=>$env['created_at'],'expires_at'=>$env['expires_at'],'completed_at'=>$env['completed_at']??null,'signed_sha256'=>$env['signed_sha256'],
+    'deadline_days'=>(int)($env['deadline_days']??30),'allow_delegate'=>!empty($env['allow_delegate']),'token_days'=>envelope_token_days($env),'signers'=>$signers,'documents'=>array_map(fn($d)=>['doc_index'=>(int)$d['doc_index'],'original_name'=>$d['original_name'],'sha256'=>$d['sha256'],'page_count'=>(int)($d['page_count']??0),'source_kind'=>$d['source_kind']??'pdf'],v5doc_list_documents(db(),(int)$env['id'])),'waiting_on'=>array_map(fn($s)=>$s['email'],waiting_on((int)$env['id']))]; }
 function json_body(int $maxBytes = 65536): array {
   $len = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
   if ($len > $maxBytes) api_fail(413, 'Request body too large');
@@ -248,6 +250,27 @@ function api_int_option($v, int $default, int $min, int $max, string $name): int
   if (!is_int($v) || $v < $min || $v > $max) api_fail(422, "$name must be an integer $min-$max");
   return $v;
 }
+function api_bool_option($v, bool $default, string $name): bool {
+  // Strict 0/1 (bool, int, or the usual string spellings). The old
+  // !empty() parsing read the string "false" as true, which for
+  // allow_delegate is an identity risk, not a cosmetic bug.
+  if ($v === null || $v === '') return $default;
+  if (is_bool($v)) return $v;
+  if (is_int($v) && ($v === 0 || $v === 1)) return $v === 1;
+  if (is_string($v)) {
+    $s = strtolower(trim($v));
+    if (in_array($s, ['1','true','yes','on'], true)) return true;
+    if (in_array($s, ['0','false','no','off'], true)) return false;
+  }
+  api_fail(422, "$name must be 0 or 1");
+}
+function api_token_days_option($v): ?int {
+  // Null = not sent: create_envelope_record defaults it to
+  // max(configured token_days (14), deadline_days) and floors an
+  // explicit value at the deadline, so links never die early.
+  if ($v === null || $v === '') return null;
+  return api_int_option($v, 14, 1, 90, 'token_days');
+}
 function api_check_pdf_upload($file): void {
   if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK
       || empty($file['tmp_name']) || !is_uploaded_file((string)$file['tmp_name']))
@@ -284,6 +307,12 @@ function api_template_view(array $tpl): array {
         'x'=>(float)($f['x'] ?? 0),'y'=>(float)($f['y'] ?? 0),
         'w'=>isset($f['w'])?(float)$f['w']:null,'h'=>isset($f['h'])?(float)$f['h']:null,
         'required'=>!isset($f['required']) || (bool)$f['required'],
+        // Prefill default + choices must round-trip (template_update
+        // accepts them back); older rows may use default_value.
+        'default'=>is_string($f['default'] ?? null) ? $f['default']
+            : (is_string($f['default_value'] ?? null) ? $f['default_value'] : null),
+        'options'=>(is_string($f['options'] ?? null) || is_array($f['options'] ?? null))
+            ? $f['options'] : null,
         'doc_index'=>(int)($f['doc_index'] ?? 0)],$fields),
     'documents'=>array_map(fn($d)=>['doc_index'=>(int)$d['doc_index'],'original_name'=>$d['original_name'],
         'sha256'=>$d['sha256'],'page_count'=>(int)($d['page_count'] ?? 0),'source_kind'=>$d['source_kind'] ?? 'pdf'],
@@ -392,6 +421,25 @@ if ($method==='GET' && $action==='templates') {
   $st->execute($admin?[]:[$apiUser['id']]); api_json(['templates'=>$st->fetchAll(),'limit'=>$limit,'offset'=>$offset]); }
 if ($method==='GET' && $action==='template') {
   api_json(api_template_view(api_template_or_404((int)($_GET['id'] ?? 0)))); }
+if ($method==='GET' && $action==='template_pdf') {
+  // Same owner/admin gate (and 404) as the template detail; the stored
+  // PDF bytes only — no signing links, tokens or other secrets.
+  $tpl=api_template_or_404((int)($_GET['id'] ?? 0));
+  $docRaw=$_GET['doc'] ?? '0';
+  if (!is_string($docRaw) || !preg_match('/^\d{1,3}$/',$docRaw))
+    api_fail(422,'doc must be a non-negative integer');
+  $doc=null;
+  foreach (template_documents($tpl) as $d)
+    if ((int)$d['doc_index']===(int)$docRaw) { $doc=$d; break; }
+  if ($doc===null) api_fail(404,'Template document not found');
+  $path=storage_path((string)$doc['stored_name']);
+  if (!is_file($path)) api_fail(404,'Template document not found');
+  $dl=basename(str_replace('\\','/',(string)($doc['original_name'] ?? '')));
+  $dl=preg_replace('/[\x00-\x1F\x7F"]/','',$dl) ?: 'template.pdf';
+  if (!preg_match('/\.pdf$/i',$dl)) $dl=preg_replace('/\.[^.]+$/','',$dl).'.pdf';
+  header('Content-Type: application/pdf');
+  header('Content-Disposition: attachment; filename="'.$dl.'"');
+  header('Content-Length: '.filesize($path)); readfile($path); exit; }
 if ($method==='GET' && $action==='direct_links') {
   p3_ensure_schema(); [$limit,$offset]=api_page(); $where=[]; $params=[];
   if (!api_is_admin()) { $where[]='(dl.created_by=? OR t.created_by=?)';
@@ -771,7 +819,9 @@ if ($action!=='' || $method==='DELETE') {
         'reminder_days'=>api_int_option($body['reminder_days'] ?? null,0,0,30,'reminder_days'),
         'require_otp'=>!empty($body['require_otp']),
         'email_subject'=>$body['email_subject'] ?? '','email_message'=>$body['email_message'] ?? ''];
-    if (array_key_exists('allow_delegate',$body)) $opts['allow_delegate']=!empty($body['allow_delegate']);
+    if (array_key_exists('allow_delegate',$body)) $opts['allow_delegate']=api_bool_option($body['allow_delegate'],true,'allow_delegate');
+    $dlTokenDays=api_token_days_option($body['token_days'] ?? null);
+    if ($dlTokenDays!==null) $opts['token_days']=$dlTokenDays;
     if ($expiresAt!==null) $opts['expires_at']=$expiresAt;
     else $opts['expires_days']=$expiresDays ?? 30; // web default; expiry is mandatory
     try { $res=p3_direct_link_create((int)$apiUser['id'],$tpl,$roleIndex,$opts); }
@@ -955,7 +1005,8 @@ if ($action!=='' || $method==='DELETE') {
         'email_subject'=>is_string($body['email_subject'] ?? null)?trim($body['email_subject']):'',
         'email_message'=>is_string($body['email_message'] ?? null)?trim($body['email_message']):'',
         'copy_recipients'=>$copy,
-        'allow_delegate'=>!array_key_exists('allow_delegate',$body) || !empty($body['allow_delegate'])]);
+        'allow_delegate'=>api_bool_option($body['allow_delegate'] ?? null,true,'allow_delegate'),
+        'token_days'=>api_token_days_option($body['token_days'] ?? null)]);
     $results=array_map(fn($r)=>['line'=>(int)$r['line'],'title'=>$r['title'],'ok'=>(bool)$r['ok'],
         'envelope_id'=>$r['envelope_id'],'signing_links'=>$r['links'],
         'errors'=>$r['errors'],'warnings'=>$r['warnings']],$out['results']);
@@ -1011,6 +1062,11 @@ if ($action!=='' || $method==='DELETE') {
     $title=is_string($body['title'] ?? null) ? trim($body['title']) : '';
     if (mb_strlen($title)>255) api_fail(422,'title is too long');
     $deadline=api_int_option($body['deadline_days'] ?? null,30,3,90,'deadline_days');
+    // Default stays 1 for compatibility with existing callers; send
+    // allow_delegate:0 when the signer's identity is fixed and the
+    // document must not be reassigned to someone else.
+    $allowDelegate=api_bool_option($body['allow_delegate'] ?? null,true,'allow_delegate');
+    $tokenDays=api_token_days_option($body['token_days'] ?? null);
     if (isset($body['draft']) && !is_bool($body['draft'])) api_fail(422,'draft must be true or false');
     $signers=[];
     foreach ($roles as $i=>$role) { $p=$people[$i];
@@ -1021,10 +1077,14 @@ if ($action!=='' || $method==='DELETE') {
     if (!$newDocs) api_fail(404,'Template file not found');
     $envId=create_envelope_record((int)$apiUser['id'],$title!==''?$title:$tpl['name'],$newDocs[0]['stored_name'],$tpl['original_name'],$signers,is_array($fields)?$fields:[],
       ['documents'=>$newDocs,'deadline_days'=>$deadline,'template_id'=>$tid,'draft'=>!empty($body['draft']),
+       'allow_delegate'=>$allowDelegate,'token_days'=>$tokenDays,
        'email_subject'=>is_scalar($body['email_subject'] ?? null)?trim((string)$body['email_subject']):'','email_message'=>is_scalar($body['email_message'] ?? null)?trim((string)$body['email_message']):'',
        'webhook_url'=>$apiKey['webhook_url'] ?? null,'webhook_secret'=>$apiKey['webhook_secret'] ?? null]);
     audit($envId,'created_via_api_template',$apiKey['name']);
-    api_idem_finish($idem,['id'=>$envId,'status'=>empty($body['draft'])?'sent':'draft','signing_links'=>empty($body['draft'])?activate_group($envId):[]],201); }
+    $createdEnv=get_envelope($envId);
+    api_idem_finish($idem,['id'=>$envId,'status'=>empty($body['draft'])?'sent':'draft','signing_links'=>empty($body['draft'])?activate_group($envId):[],
+      'allow_delegate'=>$allowDelegate,'deadline_days'=>$deadline,
+      'token_days'=>$createdEnv?envelope_token_days($createdEnv):resolve_envelope_token_days($tokenDays,$deadline)],201); }
   if (in_array($action,['me','list','templates','template','webhook_deliveries','uploads','template_envelope','template_create','direct_links','direct_link_create','direct_link_disable','direct_link_enable','detect_fields','fill_save','fill_convert','fills','documents','document','template_update','template_delete','bulk_send','verify'],true))
     api_fail(405,'Method not allowed for this action');
   api_fail(404,'Unknown action');
@@ -1074,6 +1134,10 @@ $copyRaw=$decode('copy_recipients_json',false);
 $copy=$copyRaw ? api_validate_people($copyRaw,'copy_recipients_json',20) : [];
 $deadline=api_int_option($_POST['deadline_days'] ?? null,30,3,90,'deadline_days');
 $reminder=api_int_option($_POST['reminder_days'] ?? null,0,0,30,'reminder_days');
+// Default stays 1 for compatibility; send allow_delegate=0 when the
+// signer's identity is fixed (no "Assign to someone else").
+$allowDelegate=api_bool_option($_POST['allow_delegate'] ?? null,true,'allow_delegate');
+$tokenDays=api_token_days_option($_POST['token_days'] ?? null);
 $file=$_FILES['pdf']??null; $uploadId=(int)($_POST['upload_id']??0);
 $extraUploadIds=[];
 if (isset($_POST['upload_ids_json']) && $_POST['upload_ids_json']!=='') {
@@ -1154,6 +1218,7 @@ $envId=create_envelope_record((int)$apiKey['user_id'],$title,$stored,$original,$
   'documents'=>$apiDocs,
   'deadline_days'=>$deadline,'reminder_days'=>$reminder,
   'require_otp'=>!empty($_POST['require_otp']),'draft'=>!empty($_POST['draft']),'copy_recipients'=>$copy,
+  'allow_delegate'=>$allowDelegate,'token_days'=>$tokenDays,
   'email_subject'=>is_scalar($_POST['email_subject'] ?? null)?trim((string)$_POST['email_subject']):'','email_message'=>is_scalar($_POST['email_message'] ?? null)?trim((string)$_POST['email_message']):'',
   'webhook_url'=>$apiKey['webhook_url'] ?? null,'webhook_secret'=>$apiKey['webhook_secret'] ?? null]);
 if ($pending) { // upload_ids are single-use
@@ -1165,6 +1230,9 @@ foreach ($extraPending as $pend) {
   @unlink(storage_dir().'/'.basename((string)$pend['stored_name']));
 }
 audit($envId,'created_via_api',$apiKey['name']);
-$resp=['id'=>$envId,'title'=>$title,'status'=>empty($_POST['draft'])?'sent':'draft','signing_links'=>empty($_POST['draft'])?activate_group($envId):[]];
+$createdEnv=get_envelope($envId);
+$resp=['id'=>$envId,'title'=>$title,'status'=>empty($_POST['draft'])?'sent':'draft','signing_links'=>empty($_POST['draft'])?activate_group($envId):[],
+  'allow_delegate'=>$allowDelegate,'deadline_days'=>$deadline,
+  'token_days'=>$createdEnv?envelope_token_days($createdEnv):resolve_envelope_token_days($tokenDays,$deadline)];
 if ($idemKey!=='') idempotency_complete((int)$apiKey['id'],$idemKey,json_encode($resp));
 api_json($resp,201);

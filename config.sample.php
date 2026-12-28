@@ -69,7 +69,9 @@ return [
     // must be HIGHER than this or uploads fail before the app sees them
     // (set them in .user.ini / MultiPHP INI Editor; see README-INSTALL.md).
     'max_upload_mb' => 20,
-    'token_days' => 14, // signing/download token lifetime in days
+    'token_days' => 14, // default signing-link lifetime in days; per envelope it is
+                        // max(this, deadline_days) unless the create call sets token_days,
+                        // so a link never expires before the envelope deadline
     'api_rate_limit_per_10min' => 600, // API requests per key per 10 minutes
     // TEST/DEBUG ONLY: append outgoing mail to this file instead of
     // sending. Leave empty in production — one-time codes and signing

@@ -2578,6 +2578,138 @@ s,_h,b = _api("POST", "/api.php?action=template_create", api_key,
 check("api template_create idempotent replay",
       json.loads(b.decode()).get("id") == _tpl_id and (_h.get("Idempotency-Replayed") or "").lower() == "true",
       f"{s} {_h.get('Idempotency-Replayed')} {b[:150]}")
+# 6.1.11: template_pdf download + field default/options in template view
+s,_,b = _api("GET", f"/api.php?action=template_pdf&id={_tpl_id}")
+check("api template_pdf auth required", s == 401 and b[:5] != b"%PDF-", f"{s} {b[:120]}")
+s,_h,b = _api("GET", f"/api.php?action=template_pdf&id={_tpl_id}", api_key)
+_hl = {k.lower(): v for k, v in _h.items()}
+check("api template_pdf owner gets stored pdf bytes",
+      s == 200 and b.startswith(b"%PDF-") and b == sample_pdf()
+      and "application/pdf" in _hl.get("content-type", "")
+      and "tpl.pdf" in _hl.get("content-disposition", ""), f"{s} {_hl} {b[:60]}")
+s,_,b = _api("GET", f"/api.php?action=template_pdf&id={_tpl_id}&doc=0", api_key)
+check("api template_pdf doc=0 explicit", s == 200 and b == sample_pdf(), f"{s} {b[:60]}")
+s,_,b = _api("GET", f"/api.php?action=template_pdf&id={_tpl_id}&doc=1", api_key)
+check("api template_pdf unknown doc 404", s == 404 and b[:5] != b"%PDF-", f"{s} {b[:120]}")
+s,_,b = _api("GET", f"/api.php?action=template_pdf&id={_tpl_id}&doc=abc", api_key)
+check("api template_pdf bad doc 422", s == 422 and b[:5] != b"%PDF-", f"{s} {b[:120]}")
+_mia_read_key, _ = _mkkey("mia@example.com", "read")
+s,_,b = _api("GET", f"/api.php?action=template_pdf&id={_tpl_id}", _mia_read_key)
+check("api template_pdf other owner 404", s == 404 and b[:5] != b"%PDF-", f"{s} {b[:120]}")
+s,_,b = _api("GET", f"/api.php?action=template&id={_tpl_id}", _mia_read_key)
+check("api template view other owner 404", s == 404, f"{s} {b[:120]}")
+s,_,b = _api("GET", "/api.php?action=openapi")
+check("api openapi lists template_pdf", s == 200 and b"template_pdf" in b, f"{s}")
+
+# 6.1.11: create-envelope allow_delegate + token_days
+def _create_opts(email, **extra):
+    form = {"title":"Create options "+email, "deadline_days":"30",
+            "signers_json":json.dumps([{"name":"Opt Signer","email":email,"group":1}]),
+            "fields_json":json.dumps([{"signer":1,"type":"signature","label":"Signature","page":1,"x":10,"y":78,"required":True}])}
+    form.update(extra)
+    return _api("POST", "/api.php", api_key, form=form,
+                files={"pdf":("opts.pdf", sample_pdf(), "application/pdf")})
+# allow_delegate=0 honoured, token defaults to the 30-day deadline (not 14)
+s,_,b = _create_opts("nodelegate@example.com", allow_delegate="0")
+_nd = json.loads(b.decode()); _nd_id = _nd.get("id")
+check("api create allow_delegate=0 accepted + reported",
+      s == 201 and _nd.get("allow_delegate") is False and _nd.get("token_days") == 30,
+      f"{s} {b[:250]}")
+_nd_row = db_one("SELECT allow_delegate, token_days, expires_at FROM envelopes WHERE id=?", (_nd_id,))
+_nd_tok = db_one("SELECT id, token_expires FROM signers WHERE envelope_id=?", (_nd_id,))
+check("api create delegate off stored, token expiry >= deadline",
+      _nd_row[0] == 0 and _nd_row[1] == 30 and _nd_tok[1] >= _nd_row[2],
+      f"{_nd_row} {_nd_tok}")
+_nd_link = list(_nd.get("signing_links", {}).values())[0]
+_oc = Client(); s,url,b = _oc.req(raw_url=_nd_link)
+check("api create delegate off hides assign on sign page",
+      "Assign to someone else" not in b.decode(), b.decode()[:300])
+s,_,b = _api("POST", f"/api.php?action=delegate&id={_nd_id}&signer_id={_nd_tok[0]}", api_key,
+             json_body={"name":"Someone Else","email":"else@example.com"})
+check("api delegate action refused when allow_delegate=0", s == 409, f"{s} {b[:150]}")
+s,_,b = _api("GET", f"/api.php?id={_nd_id}", api_key)
+_nd_view = json.loads(b.decode())
+check("api envelope view reports allow_delegate/token_days",
+      s == 200 and _nd_view.get("allow_delegate") is False
+      and _nd_view.get("token_days") == 30 and _nd_view.get("deadline_days") == 30,
+      f"{s} {b[:250]}")
+# omitted allow_delegate keeps the compatible default (on); explicit token_days honoured
+s,_,b = _create_opts("delegateok@example.com", token_days="45")
+_do = json.loads(b.decode()); _do_id = _do.get("id")
+_do_row = db_one("SELECT allow_delegate, token_days, expires_at FROM envelopes WHERE id=?", (_do_id,))
+_do_tok = db_one("SELECT token_expires FROM signers WHERE envelope_id=?", (_do_id,))
+import datetime as _dt
+_do_gap = (_dt.datetime.strptime(_do_tok[0], "%Y-%m-%d %H:%M:%S")
+           - _dt.datetime.strptime(_do_row[2], "%Y-%m-%d %H:%M:%S")).days
+check("api create default allow_delegate=1, token_days=45 stored + expiry past deadline",
+      s == 201 and _do.get("allow_delegate") is True and _do_row[0] == 1
+      and _do_row[1] == 45 and _do_gap >= 14, f"{s} {_do_row} {_do_tok} gap={_do_gap}")
+_do_link = list(_do.get("signing_links", {}).values())[0]
+_oc2 = Client(); s,url,b = _oc2.req(raw_url=_do_link)
+check("api create delegate on shows assign on sign page",
+      "Assign to someone else" in b.decode(), b.decode()[:300])
+# explicit token_days below the deadline is floored at the deadline
+s,_,b = _create_opts("shorttoken@example.com", token_days="7")
+_st = json.loads(b.decode())
+_st_row = db_one("SELECT token_days, expires_at FROM envelopes WHERE id=?", (_st.get("id"),))
+_st_tok = db_one("SELECT token_expires FROM signers WHERE envelope_id=?", (_st.get("id"),))
+check("api create token_days below deadline floored to deadline",
+      s == 201 and _st.get("token_days") == 30 and _st_row[0] == 30 and _st_tok[0] >= _st_row[1],
+      f"{s} {b[:200]} {_st_row} {_st_tok}")
+# invalid option values are 422, never silently coerced
+for _extra, _label in [({"allow_delegate":"banana"}, "allow_delegate banana"),
+                       ({"token_days":"0"}, "token_days 0"),
+                       ({"token_days":"91"}, "token_days 91"),
+                       ({"token_days":"soon"}, "token_days non-numeric")]:
+    s,_,b = _create_opts("badopt@example.com", **_extra)
+    check(f"api create {_label} 422", s == 422, f"{s} {b[:150]}")
+# template_envelope honours the same options
+s,_,b = _api("POST", f"/api.php?action=template_envelope&template_id={_tpl_id}", api_key,
+             json_body={"signers":[{"name":"Tpl NoDel","email":"tplnodel@example.com"}],
+                        "title":"Template no delegate","deadline_days":30,"allow_delegate":0})
+_te = json.loads(b.decode()); _te_id = _te.get("id")
+_te_row = db_one("SELECT allow_delegate, token_days, expires_at FROM envelopes WHERE id=?", (_te_id,))
+_te_tok = db_one("SELECT token_expires FROM signers WHERE envelope_id=?", (_te_id,))
+check("api template_envelope allow_delegate=0 + token expiry >= deadline",
+      s == 201 and _te.get("allow_delegate") is False and _te_row[0] == 0
+      and _te_row[1] == 30 and _te_tok[0] >= _te_row[2], f"{s} {b[:250]} {_te_row} {_te_tok}")
+_te_link = list(_te.get("signing_links", {}).values())[0]
+_oc3 = Client(); s,url,b = _oc3.req(raw_url=_te_link)
+check("api template_envelope delegate off hides assign",
+      "Assign to someone else" not in b.decode(), b.decode()[:300])
+s,_,b = _api("GET", "/api.php?action=openapi")
+check("api openapi lists allow_delegate + token_days",
+      s == 200 and b"allow_delegate" in b and b"token_days" in b, f"{s}")
+# member-owned template with prefill defaults + dropdown options
+s,_,b = _api("POST", "/api.php?action=template_create", member_key,
+              form={"name":"Prefill template","roles_json":json.dumps([{"name":"Signer","group":1}]),
+                    "fields_json":json.dumps([
+                        {"signer":1,"type":"text","label":"Suburb","page":1,"x":10,"y":40,
+                         "required":True,"default":"Merrylands"},
+                        {"signer":1,"type":"dropdown","label":"Consent","page":1,"x":10,"y":50,
+                         "required":True,"options":"Yes,No","default":"Yes"},
+                        {"signer":1,"type":"signature","label":"Signature","page":1,"x":10,"y":78,
+                         "required":True}])},
+              files={"pdf":("prefill.pdf", sample_pdf(), "application/pdf")})
+_pf_id = json.loads(b.decode()).get("id")
+check("api template_create with defaults", s in (200,201) and _pf_id, f"{s} {b[:200]}")
+s,_,b = _api("GET", f"/api.php?action=template&id={_pf_id}", _mia_read_key)
+_pf_fields = {f["label"]: f for f in json.loads(b.decode()).get("fields", [])}
+check("api template view preserves field default+options",
+      s == 200 and _pf_fields.get("Suburb", {}).get("default") == "Merrylands"
+      and _pf_fields.get("Consent", {}).get("options") == "Yes,No"
+      and _pf_fields.get("Consent", {}).get("default") == "Yes"
+      and _pf_fields.get("Signature", {}).get("default") is None, f"{s} {b[:300]}")
+# round-trip: feed the viewed fields straight back into template_update
+s,_,b = _api("POST", f"/api.php?action=template_update&id={_pf_id}", member_key,
+              json_body={"fields": list(_pf_fields.values())})
+_rt_fields = {f["label"]: f for f in json.loads(b.decode()).get("fields", [])}
+check("api template default survives view->update round-trip",
+      s == 200 and _rt_fields.get("Suburb", {}).get("default") == "Merrylands"
+      and _rt_fields.get("Consent", {}).get("options") == "Yes,No", f"{s} {b[:300]}")
+s,_,b = _api("GET", f"/api.php?action=template_pdf&id={_pf_id}", api_key)
+check("api template_pdf admin can download member template",
+      s == 200 and b.startswith(b"%PDF-") and b == sample_pdf(), f"{s} {b[:60]}")
 s,_,b = _api("POST", "/api.php?action=direct_link_create", api_key,
               json_body={"template_id":_tpl_id,"label":"E2E link","expires_days":30})
 _dl = json.loads(b.decode())

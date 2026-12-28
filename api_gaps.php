@@ -581,7 +581,7 @@ function gap_embed_link_issue(int $envelopeId, int $signerId, $origin, $actor = 
             'url' => app_url() . '/index.php?page=embed_sign&token=' . $token
                 . '&origin=' . urlencode($parsed),
             'origin' => $parsed,
-            'expiresAt' => gmdate('Y-m-d H:i:s', time() + (int)cfg()['token_days'] * 86400),
+            'expiresAt' => gmdate('Y-m-d H:i:s', time() + envelope_token_days($env) * 86400),
             'note' => 'Serve the embed signing page with Content-Security-Policy: frame-ancestors '
                 . $parsed . ' and no X-Frame-Options deny/sameorigin.',
         ]];
@@ -1456,6 +1456,9 @@ function gap_envelope_deadline(array $actor, int $envelopeId, $expiresInDays): a
         return gap_err(409, 'Only an envelope out for signature can get a new deadline.');
     }
     $expiresAt = gmdate('Y-m-d H:i:s', time() + $expiresInDays * 86400);
+    // The signing links must outlive the new deadline too: raise the
+    // stored per-envelope token lifetime if the deadline moved past it.
+    $tokenDays = max(envelope_token_days($env), min(90, $expiresInDays));
     // sent -> sent (new deadline) or expired -> sent (documented revival
     // exception; the only route back from expired).
     $st = sm_envelope_transition(db(), $envelopeId, 'sent',
@@ -1463,10 +1466,10 @@ function gap_envelope_deadline(array $actor, int $envelopeId, $expiresInDays): a
         $expiresInDays . ' days by ' . (gap_actor_email($actor) ?? 'sender'),
         ['action' => 'deadline', 'audit_event' => 'deadline_changed', 'via' => 'deadline',
          'expected_from' => ['sent', 'expired'],
-         'extra_set' => ['deadline_days' => $expiresInDays, 'expires_at' => $expiresAt]]);
+         'extra_set' => ['deadline_days' => $expiresInDays, 'expires_at' => $expiresAt, 'token_days' => $tokenDays]]);
     if (!$st['ok']) return gap_err(409, 'Only an envelope out for signature can get a new deadline.');
     // Reviving an expired envelope must also revive its signing links.
-    $tokenExp = gmdate('Y-m-d H:i:s', time() + (int)cfg()['token_days'] * 86400);
+    $tokenExp = gmdate('Y-m-d H:i:s', time() + $tokenDays * 86400);
     db()->prepare("UPDATE signers SET token_expires=? WHERE envelope_id=? AND status='pending' AND token_hash IS NOT NULL AND (token_expires IS NULL OR token_expires<?)")
         ->execute([min($tokenExp, $expiresAt), $envelopeId, now()]);
     if ($env['status'] === 'expired') webhook_notify(get_envelope($envelopeId), 'envelope.sent');

@@ -195,7 +195,7 @@ function init_schema(PDO $pdo, bool $mysql): void {
     // v2 columns (added if missing, so a v1 database upgrades in place)
     $cols = [
         'users' => ['role'=>"VARCHAR(32) NOT NULL DEFAULT 'member'", 'name'=>"VARCHAR(255) NULL", 'disabled'=>"INT NOT NULL DEFAULT 0", 'totp_secret'=>"VARCHAR(255) NULL", 'totp_enabled'=>"INT NOT NULL DEFAULT 0", 'saved_sig_text'=>"VARCHAR(255) NULL", 'saved_sig_file'=>"VARCHAR(255) NULL", 'saved_sig_style'=>"VARCHAR(32) NULL", 'closure_requested_at'=>"VARCHAR(32) NULL", 'identity_confirmed'=>"INT NOT NULL DEFAULT 0", 'failed_logins'=>"INT NOT NULL DEFAULT 0", 'locked_until'=>"VARCHAR(32) NULL", 'oidc_issuer'=>"VARCHAR(255) NULL", 'oidc_sub'=>"VARCHAR(255) NULL", 'saml_idp_entity_id'=>"VARCHAR(512) NULL", 'saml_name_id'=>"VARCHAR(512) NULL", 'details_enc'=>"TEXT NULL", 'details_sync'=>"INT NOT NULL DEFAULT 0", 'details_updated_at'=>"VARCHAR(32) NULL"],
-        'envelopes' => ['team_id'=>'INT NULL','deleted_at'=>'VARCHAR(32) NULL','delete_after'=>'VARCHAR(32) NULL','completed_at'=>'VARCHAR(32) NULL','deadline_days'=>'INT NOT NULL DEFAULT 30','reminder_days'=>'INT NOT NULL DEFAULT 0','require_otp'=>'INT NOT NULL DEFAULT 0','template_id'=>'INT NULL','webhook_url'=>'VARCHAR(1024) NULL','webhook_secret'=>'VARCHAR(1024) NULL','email_subject'=>'VARCHAR(255) NULL','email_message'=>'TEXT NULL','allow_delegate'=>'INT NOT NULL DEFAULT 1','attach_signed_pdf'=>'INT NOT NULL DEFAULT 0','source'=>'VARCHAR(64) NULL'],
+        'envelopes' => ['team_id'=>'INT NULL','deleted_at'=>'VARCHAR(32) NULL','delete_after'=>'VARCHAR(32) NULL','completed_at'=>'VARCHAR(32) NULL','deadline_days'=>'INT NOT NULL DEFAULT 30','reminder_days'=>'INT NOT NULL DEFAULT 0','require_otp'=>'INT NOT NULL DEFAULT 0','template_id'=>'INT NULL','webhook_url'=>'VARCHAR(1024) NULL','webhook_secret'=>'VARCHAR(1024) NULL','email_subject'=>'VARCHAR(255) NULL','email_message'=>'TEXT NULL','allow_delegate'=>'INT NOT NULL DEFAULT 1','token_days'=>'INT NULL','attach_signed_pdf'=>'INT NOT NULL DEFAULT 0','source'=>'VARCHAR(64) NULL'],
         'signers' => ['phone'=>"VARCHAR(32) NULL",'kind'=>"VARCHAR(32) NOT NULL DEFAULT 'signer'",'viewed_at'=>'VARCHAR(32) NULL','consent_at'=>'VARCHAR(32) NULL','meaning'=>'VARCHAR(64) NULL','role_label'=>'VARCHAR(255) NULL','decline_reason'=>'TEXT NULL','access_code_hash'=>'VARCHAR(64) NULL','otp_hash'=>'VARCHAR(64) NULL','otp_expires'=>'VARCHAR(32) NULL','last_reminded_at'=>'VARCHAR(32) NULL','sig_style'=>'VARCHAR(32) NULL','consent_version'=>'VARCHAR(32) NULL','initials_text'=>'VARCHAR(64) NULL','initials_file'=>'VARCHAR(255) NULL','initials_style'=>'VARCHAR(32) NULL','delegated_from'=>'VARCHAR(512) NULL','source'=>'VARCHAR(64) NULL','in_person_host'=>'VARCHAR(255) NULL'],
         'templates' => ['team_id'=>'INT NULL','documents_json'=>'TEXT NULL'],
         'copy_recipients' => ['token_expires'=>'VARCHAR(32) NULL'],
@@ -851,9 +851,42 @@ function generate_cert_pdf(array $env, array $signers): string {
     file_put_contents(storage_path($name), make_text_pdf($pages));
     return $name;
 }
+/**
+ * Signing-link lifetime (days) for a new envelope. An explicit request
+ * is clamped to 1..90 and floored at the signing deadline, so a link
+ * can never die before the envelope it belongs to (the pre-6.1.11 bug:
+ * a fixed 14-day token on a 30-day envelope). With no request the
+ * default is max(configured token_days, deadline_days) -- the config
+ * default is 14, so max(14, deadline_days) out of the box, while a
+ * site that configured a longer token lifetime keeps it.
+ */
+function resolve_envelope_token_days($requested, int $deadlineDays): int {
+    $deadlineDays = max(3, min(90, $deadlineDays));
+    if ($requested === null || $requested === '' || !is_numeric($requested))
+        return max(1, min(90, max((int)cfg()['token_days'], $deadlineDays)));
+    return max($deadlineDays, min(90, (int)$requested));
+}
+/** Effective signing-link lifetime for an existing envelope row.
+ *  Rows created before the token_days column existed (NULL) get the
+ *  same default a new envelope would, so their reissued links also
+ *  outlive the deadline instead of dying at the old fixed 14 days. */
+function envelope_token_days(array $env): int {
+    $stored = $env['token_days'] ?? null;
+    if ($stored !== null && (int)$stored > 0) return max(1, min(90, (int)$stored));
+    return resolve_envelope_token_days(null, (int)($env['deadline_days'] ?? 30));
+}
 function issue_token(int $signerId): string {
     $token = bin2hex(random_bytes(32));
-    $exp = gmdate('Y-m-d H:i:s', time() + (int)cfg()['token_days']*86400);
+    // Per-envelope lifetime (see resolve_envelope_token_days); the
+    // global config is only the floor/default for legacy rows.
+    $days = (int)cfg()['token_days'];
+    try {
+        $st = db()->prepare('SELECT e.* FROM signers s JOIN envelopes e ON e.id=s.envelope_id WHERE s.id=?');
+        $st->execute([$signerId]);
+        $envRow = $st->fetch();
+        if ($envRow) $days = envelope_token_days($envRow);
+    } catch (Throwable $ex) { /* fall back to the configured lifetime */ }
+    $exp = gmdate('Y-m-d H:i:s', time() + $days*86400);
     // Token rotation is the signer pending/notified/viewed -> notified
     // transition; a signed/declined signer must never get a fresh link.
     // (Envelope status is the caller's check: correction on a draft also
@@ -903,7 +936,7 @@ function notify_signer(array $env, array $signer, string $token, string $kind = 
         'title' => $env['title'], 'signing_url' => $link,
         'role' => (($signer['kind'] ?? 'signer') === 'approver') ? 'approver' : 'signer',
         'expires_on' => email_display_date($env['expires_at'] ?? null),
-        'link_days' => (int)cfg()['token_days'],
+        'link_days' => envelope_token_days($env),
         'shared_address' => $shared,
         'access_code_required' => !empty($signer['access_code_hash']),
         'subject' => $env['email_subject'] ?? '',
@@ -1127,12 +1160,14 @@ function create_envelope_record(int $ownerId, string $title, string $stored, str
     }
     $sha = hash_file('sha256', $path);
     $deadline = max(3, min(90, (int)($opts['deadline_days'] ?? 30)));
+    $tokenDays = resolve_envelope_token_days($opts['token_days'] ?? null, $deadline);
+    $allowDelegate = array_key_exists('allow_delegate',$opts)&&empty($opts['allow_delegate'])?0:1;
     $status = !empty($opts['draft']) ? 'draft' : 'sent';
     $pdo = db();
     $ownTx = !$pdo->inTransaction();
     if ($ownTx) $pdo->beginTransaction();
     try {
-        $pdo->prepare('INSERT INTO envelopes (title,original_name,stored_name,sha256,status,created_by,created_at,expires_at,deadline_days,reminder_days,require_otp,template_id,webhook_url,webhook_secret,team_id,email_subject,email_message,allow_delegate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        $pdo->prepare('INSERT INTO envelopes (title,original_name,stored_name,sha256,status,created_by,created_at,expires_at,deadline_days,reminder_days,require_otp,template_id,webhook_url,webhook_secret,team_id,email_subject,email_message,allow_delegate,token_days) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
             ->execute([trunc($title,255),trunc(basename(str_replace('\\','/',$original)),255),$stored,$sha,$status,$ownerId,now(),gmdate('Y-m-d H:i:s',time()+$deadline*86400),$deadline,max(0,min(30,(int)($opts['reminder_days']??0))),!empty($opts['require_otp'])?1:0,
                 !empty($opts['template_id'])?(int)$opts['template_id']:null,
                 !empty($opts['webhook_url'])?trunc((string)$opts['webhook_url'],1024):null,
@@ -1140,14 +1175,15 @@ function create_envelope_record(int $ownerId, string $title, string $stored, str
                 !empty($opts['team_id'])?(int)$opts['team_id']:null,
                 trim(input_string($opts['email_subject'] ?? ''))!==''?trunc(trim(input_string($opts['email_subject'])),255):null,
                 trim(input_string($opts['email_message'] ?? ''))!==''?trunc(trim(input_string($opts['email_message'])),5000):null,
-                array_key_exists('allow_delegate',$opts)&&empty($opts['allow_delegate'])?0:1]);
+                $allowDelegate,$tokenDays]);
         $envId = (int)$pdo->lastInsertId();
         if (!empty($opts['attach_signed_pdf']) || !empty($opts['source'])) {
             try { $pdo->prepare('UPDATE envelopes SET attach_signed_pdf=?, source=? WHERE id=?')
                 ->execute([!empty($opts['attach_signed_pdf'])?1:0, isset($opts['source'])?trunc((string)$opts['source'],64):null, $envId]); }
             catch (Throwable $ex) { /* pre-Phase-3 schema */ }
         }
-        audit($envId,'created',trunc($title,255).' sha256='.$sha.($status==='draft'?' (draft)':''));
+        audit($envId,'created',trunc($title,255).' sha256='.$sha.($status==='draft'?' (draft)':'')
+            .' deadline_days='.$deadline.' token_days='.$tokenDays.' allow_delegate='.$allowDelegate);
         $ids=[];
         foreach ($signers as $i=>$sg) {
             $pdo->prepare('INSERT INTO signers (envelope_id,name,email,ord,role_label,access_code_hash,kind) VALUES (?,?,?,?,?,?,?)')
@@ -1341,7 +1377,7 @@ function activate_group(int $envId, bool $force=false, string $kind='invite', bo
         // Claim atomically: two concurrent activations used to issue two
         // tokens, the second silently killing the link just emailed.
         $t=bin2hex(random_bytes(32));
-        $exp=gmdate('Y-m-d H:i:s', time() + (int)cfg()['token_days']*86400);
+        $exp=gmdate('Y-m-d H:i:s', time() + envelope_token_days($env)*86400);
         // pending -> notified, conditional on the token state we read.
         $r = sm_signer_transition(db(), (int)$s['id'], 'notified', 'system', '',
             ['action'=>'activate_group','audit_event'=>false,

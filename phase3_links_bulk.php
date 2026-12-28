@@ -534,7 +534,8 @@ function p3_csv_read_upload(array $file, int $maxBytes = P3_CSV_MAX_BYTES): arra
  *
  * $parsed is the return of p3_csv_parse(). $opts: deadline_days,
  * reminder_days, require_otp, email_subject, email_message,
- * copy_recipients, allow_delegate (same meaning as template_use).
+ * copy_recipients, allow_delegate, token_days (same meaning as
+ * template_use; token_days absent = max(config, deadline)).
  * Caller must hold the form-token / idempotency guard: calling this
  * twice sends twice.
  *
@@ -600,6 +601,7 @@ function p3_bulk_send(array $tpl, array $parsed, int $ownerId, array $opts = [])
                     'email_message' => trim((string)($opts['email_message'] ?? '')),
                     'copy_recipients' => is_array($opts['copy_recipients'] ?? null) ? $opts['copy_recipients'] : [],
                     'allow_delegate' => !array_key_exists('allow_delegate', $opts) || !empty($opts['allow_delegate']),
+                    'token_days' => $opts['token_days'] ?? null,
                 ]
             );
             audit($envId, 'bulk_created', 'CSV bulk row line ' . $res['line']
@@ -762,7 +764,8 @@ function p3_direct_fallback_people(array $roles, int $exceptIndex, array $fallba
  * (supports {name}, {role}, {template}), fallback_signers
  * ([roleIndex=>person] for every other role), max_uses,
  * deadline_days, reminder_days, require_otp, email_subject,
- * email_message, allow_delegate, page (URL page name, default direct).
+ * email_message, allow_delegate, token_days, page (URL page name,
+ * default direct).
  *
  * Returns ['id','token','url','expires_at','access_code_required',
  * 'warnings']. The plain token exists only in this return value.
@@ -839,6 +842,8 @@ function p3_direct_link_create(int $ownerId, array $tpl, int $roleIndex, array $
         'email_message' => trunc(trim((string)($opts['email_message'] ?? '')), 5000),
         'allow_delegate' => !array_key_exists('allow_delegate', $opts) || !empty($opts['allow_delegate']),
     ];
+    if (isset($opts['token_days']) && is_numeric($opts['token_days']))
+        $storedOpts['token_days'] = max(1, min(90, (int)$opts['token_days']));
     $token = bin2hex(random_bytes(32));
     db()->prepare('INSERT INTO direct_links
         (token_hash,template_id,role_index,label,envelope_title,access_code_hash,fallback_json,options_json,
@@ -1155,6 +1160,7 @@ function p3_direct_link_start(string $token, string $name, string $email, string
                 'email_subject' => (string)($storedOpts['email_subject'] ?? ''),
                 'email_message' => (string)($storedOpts['email_message'] ?? ''),
                 'allow_delegate' => !array_key_exists('allow_delegate', $storedOpts) || !empty($storedOpts['allow_delegate']),
+                'token_days' => $storedOpts['token_days'] ?? null,
             ]
         );
         // Signer rows in insertion (= role) order, for fallback access

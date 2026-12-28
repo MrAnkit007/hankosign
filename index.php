@@ -2055,7 +2055,7 @@ if($page==='envelope'){
             foreach($st->fetchAll() as $f) $fields[]=['signer'=>$signerIndex[$f['signer_id']]??1,'type'=>$f['type'],'label'=>$f['label'],'page'=>(int)$f['page'],'x'=>(float)$f['x'],'y'=>(float)$f['y'],'w'=>field_size($f)[0],'h'=>field_size($f)[1],'required'=>(bool)$f['required'],'options'=>$f['options'],'doc_index'=>(int)($f['doc_index']??0),'default'=>$f['default_value']??null,'formula'=>$f['formula']??null,'conditional'=>$f['conditional']??null,'font_size'=>field_font_size($f['font_size']??null)];
             $st=db()->prepare('SELECT * FROM copy_recipients WHERE envelope_id=?');$st->execute([$id]);$crs=$st->fetchAll();
             $newId=create_envelope_record((int)current_user()['id'],$env['title'].' (copy)',$newStored,$env['original_name'],$signers,$fields,
-                ['documents'=>$newDocs,'draft'=>true,'deadline_days'=>(int)$env['deadline_days'],'reminder_days'=>(int)$env['reminder_days'],'require_otp'=>(bool)$env['require_otp'],'allow_delegate'=>!empty($env['allow_delegate']),'email_subject'=>$env['email_subject']??'','email_message'=>$env['email_message']??'','copy_recipients'=>$crs,'team_id'=>$env['team_id']??null]);
+                ['documents'=>$newDocs,'draft'=>true,'deadline_days'=>(int)$env['deadline_days'],'reminder_days'=>(int)$env['reminder_days'],'require_otp'=>(bool)$env['require_otp'],'allow_delegate'=>!empty($env['allow_delegate']),'token_days'=>isset($env['token_days'])&&$env['token_days']!==null?(int)$env['token_days']:null,'email_subject'=>$env['email_subject']??'','email_message'=>$env['email_message']??'','copy_recipients'=>$crs,'team_id'=>$env['team_id']??null]);
             audit($id,'copied','to draft #'.$newId);
             flash('Copied to a new draft.'); header('Location: index.php?page=envelope&id='.$newId);exit;
         } elseif($action==='delete_schedule'){
@@ -2080,7 +2080,9 @@ if($page==='envelope'){
                 $dr=sm_envelope_transition(db(),$id,(string)$env['status'],current_user()['email'],
                     $d.' days',
                     ['action'=>'deadline','audit_event'=>'deadline_changed','expected_from'=>['sent','draft'],
-                     'extra_set'=>['deadline_days'=>$d,'expires_at'=>gmdate('Y-m-d H:i:s',time()+$d*86400)]]);
+                     // Links must outlive the new deadline (see lib.php).
+                     'extra_set'=>['deadline_days'=>$d,'expires_at'=>gmdate('Y-m-d H:i:s',time()+$d*86400),
+                                   'token_days'=>max(envelope_token_days($env),$d)]]);
                 flash($dr['ok']?'Deadline updated to '.$d.' days from now.':$dr['message']); }
         } elseif($action==='reminders_set'){
             $gr=v5_guard_mutation('envelope','reminders_set',['status'=>$env['status'],'allow_php_legacy'=>true]); $g=$gr['ok']?null:$gr['message'];
