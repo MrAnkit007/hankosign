@@ -1543,7 +1543,7 @@ final class V5VerificationService
                 $this->codeHash($signerKey, $phone, $code), 'pending', 0,
                 max(1, min(20, (int)$this->cfg['sms_otp_max_attempts'])), $ipHash, $now, $now + $ttl]);
         $otpId = (int)$pdo->lastInsertId();
-        $appName = preg_replace('/[\r\n]+/', ' ', substr((string)($this->cfg['app_name'] ?? 'HankoSign'), 0, 40));
+        $appName = preg_replace('/[\r\n]+/', ' ', substr(function_exists('org_name')?org_name():'Document signing', 0, 40));
         $message = $appName . ' verification code: ' . $code
             . '. It expires in ' . max(1, (int)round($ttl / 60)) . ' minutes. Never share this code.';
         try {

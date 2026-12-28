@@ -83,7 +83,7 @@ def mail_log():
     p = STORAGE / "mail.log"
     return p.read_text(errors="ignore") if p.exists() else ""
 def links_in(html):
-    return [u.replace("&amp;","&") for u in re.findall(r"(http[^\s<]*page=sign[^\s<]*)", html)]
+    return [u.replace("&amp;","&") for u in re.findall(r"(http[^\s<\"]*page=sign[^\s<\"]*)", html)]
 def token_of(link):
     return urllib.parse.parse_qs(urllib.parse.urlparse(link).query)["token"][0]
 
@@ -103,7 +103,7 @@ admin = Client()
 s,url,b = admin.req("/index.php?page=setup"); html=b.decode()
 check("setup page", "First-time setup" in html)
 s,url,b = admin.req("/index.php?page=setup", {"csrf":csrf(html),"org_name":"Acme Signing","name":"Admin","email":"admin@example.com","password":"test-password-123"})
-check("admin created, org name shown", "Envelopes" in b.decode() and "Acme Signing" in b.decode())
+check("admin created, org name shown", "What do you want to do?" in b.decode() and "Acme Signing" in b.decode())
 s,url,b = admin.req("/index.php?page=settings"); html=b.decode()
 s,url,b = admin.req("/index.php?page=settings", {"csrf":csrf(html),"org_name":"Acme Signing","brand_color":"#1a73e8","support_email":"help@acme.example","sender_name":"Acme","webhook_url":"","webhook_secret":""})
 check("branding settings saved", "Settings saved" in b.decode() and "#1a73e8" in b.decode() and "help@acme.example" in b.decode())
@@ -204,7 +204,7 @@ check("bob signed, waiting other signer", "Thank you" in b.decode())
 s,url,b=admin.req(f"/index.php?page=envelope&id={env_id}"); html=b.decode()
 check("now waiting on group 2 Carol", "Waiting on group 2" in html and "Carol King" in html)
 # correct Carol email + resend (old link from mail log must die)
-carol_links=[l for l in re.findall(r"(http[^\s]*page=sign[^\s]*)", mail_log())]
+carol_links=[l.replace("&amp;","&") for l in re.findall(r"(http[^\s<\"]*page=sign&(?:amp;)?token=[0-9a-f]{64})", mail_log())]
 old_carol=carol_links[-1] if carol_links else ""
 # find Carol signer id from correct-email form order: third form; parse signer_id values
 sids=re.findall(r'name="action" value="correct_email"><input type="hidden" name="signer_id" value="(\d+)"', html)
@@ -227,7 +227,7 @@ check("signed PDF downloaded", signed.startswith(b"%PDF-") and len(signed)>1000,
 s,url,cert=carol.req(f"/index.php?page=sign_download&kind=cert&token={tok}")
 check("certificate downloaded", cert.startswith(b"%PDF-") and b"Audit certificate" in cert)
 # copy recipient link from mail log
-m=re.findall(r"(http[^\s]*page=copy_download[^\s]*)", mail_log())
+m=[l.replace("&amp;","&") for l in re.findall(r"(http[^\s<\"]*page=copy_download&(?:amp;)?token=[0-9a-f]{64})", mail_log())]
 check("copy recipient emailed link", bool(m))
 dc=Client(); s,url,b=dc.req(raw_url=m[-1])
 check("copy recipient page", "Completed copy" in b.decode() and "Download signed PDF" in b.decode())
@@ -239,7 +239,7 @@ tampered=signed[:-20]+b"X"*20
 s,url,b=admin.req(f"/index.php?page=verify&hash={hashlib.sha256(tampered).hexdigest()}")
 check("verify tampered fails", "No match" in b.decode())
 s,url,b=admin.req(f"/index.php?page=envelope&id={env_id}"); html=b.decode()
-check("envelope completed + audit chain intact", "completed" in html and "Hash chain: intact" in html)
+check("envelope completed + audit chain intact", "completed" in html and "Audit record: complete and unchanged" in html)
 
 # template reuse single + send-to-many
 s,url,b=admin.req(f"/index.php?page=template_use&id={tpl_id}"); html=b.decode()
@@ -250,7 +250,12 @@ s,url,b=admin.req(f"/index.php?page=template_use&id={tpl_id}"); html=b.decode()
 s,url,b=admin.req(f"/index.php?page=template_use&id={tpl_id}", {"csrf":csrf(html),"mode":"csv",
   "csv":"Bulk One | Hank Ives | hank@example.com\nBulk Two | Ivy Jones | ivy@example.com",
   "fallback_signers":"Frank Moss | frank@example.com\nGrace Hall | grace@example.com","deadline_days":"30"})
-check("send-to-many created 2", "created 2 envelope" in b.decode())
+_h=b.decode(); _ft=re.search(r'name="form_token" value="([0-9a-f]+)"',_h)
+_d={"csrf":csrf(_h),"mode":"csv_confirm","mapping_json":"{}",
+  "fallback_signers":"Frank Moss | frank@example.com\nGrace Hall | grace@example.com","deadline_days":"30"}
+if _ft: _d["form_token"]=_ft.group(1)
+s,url,b=admin.req(f"/index.php?page=template_use&id={tpl_id}",_d)
+check("send-to-many created 2", "Bulk One" in b.decode() and "Bulk Two" in b.decode())
 
 # decline flow
 def make_envelope(client,title,signers,extra=None):
@@ -269,10 +274,10 @@ check("decline is terminal, no sign form", "You declined" in b.decode() and "Sig
 url,html=make_envelope(admin,"Void me","1 | Vic Void | vic@example.com | Client |")
 void_id=re.search(r"page=envelope&id=(\d+)",url).group(1); link=links_in(html)[-1]
 s,url,b=admin.req(f"/index.php?page=envelope&id={void_id}"); html=b.decode()
-s,url,b=admin.req(f"/index.php?page=envelope&id={void_id}", {"csrf":csrf(html),"action":"void"})
-check("void envelope", "voided" in b.decode())
+s,url,b=admin.req(f"/index.php?page=envelope&id={void_id}", {"csrf":csrf(html),"action":"void","void_confirm":"1","void_reason":"Test void"})
+check("void envelope", "Cancelled" in b.decode())
 vc=Client(); s,url,b=vc.req(raw_url=link)
-check("voided link cannot sign", "voided" in b.decode())
+check("voided link cannot sign", "cancelled" in b.decode())
 # copy to draft + send draft
 s,url,b=admin.req(f"/index.php?page=envelope&id={env_id}"); html=b.decode()
 s,url,b=admin.req(f"/index.php?page=envelope&id={env_id}", {"csrf":csrf(html),"action":"copy_draft"})
@@ -293,7 +298,7 @@ check("OTP unlocks sign page", "Sign: OTP agreement" in b.decode())
 # member isolation
 member=Client(); s,url,b=member.req("/index.php?page=login"); html=b.decode()
 s,url,b=member.req("/index.php?page=login", {"csrf":csrf(html),"email":"mia@example.com","password":"member-password-123"})
-check("member login, does not see admin envelopes", "Envelopes" in b.decode() and "Consulting agreement" not in b.decode())
+check("member login, does not see admin envelopes", "What do you want to do?" in b.decode() and "Consulting agreement" not in b.decode())
 url,html=make_envelope(member,"Member envelope","1 | Sam Signer | sam@example.com | Client |")
 check("member creates envelope", "Member envelope" in html)
 member_env_id=re.search(r"page=envelope&id=(\d+)",url).group(1)
@@ -394,7 +399,7 @@ check("dashboard filter excludes non-matching", "Consulting agreement" not in b.
 url,html=make_envelope(admin,"Draft prepare","1 | Dee Draft | dee@example.com | Client |",{"draft":"1"})
 draft2_id=re.search(r"page=envelope&id=(\d+)",url).group(1)
 s,url,b=admin.req(f"/index.php?page=prepare&id={draft2_id}"); h=b.decode()
-check("prepare page multi-page controls", "Previous page" in h and "Next page" in h and "Drag a marker" in h)
+check("prepare page visual editor", 'id="field-editor"' in h and "HANKO_EDITOR" in h and "Drag a field to move it" in h and "assets/editor.js" in h)
 s,url,b=admin.req(f"/index.php?page=prepare&id={draft2_id}",{"csrf":csrf(h),"fields":"1; signature; Signature; 2; 15; 80; 1;\n1; text; City; 2; 60; 80; 1;"})
 check("prepare saves fields -> review", "Review: Draft prepare" in b.decode() and "City" in b.decode())
 s,url,b=admin.req(f"/index.php?page=signers_edit&id={draft2_id}"); h=b.decode()
@@ -402,7 +407,7 @@ check("signers edit page", "Edit signers" in h and "dee@example.com" in h)
 s,url,b=admin.req(f"/index.php?page=prepare&id={env_id}")
 check("prepare locked for completed envelope", "Cannot edit a completed envelope" in b.decode())
 s,url,b=admin.req(f"/index.php?page=envelope&id={env_id}"); h=b.decode()
-s,url,b=admin.req(f"/index.php?page=envelope&id={env_id}",{"csrf":csrf(h),"action":"void"})
+s,url,b=admin.req(f"/index.php?page=envelope&id={env_id}",{"csrf":csrf(h),"action":"void","void_confirm":"1"})
 check("illegal void completed rejected", "Cannot void" in b.decode())
 s,url,b=admin.req(f"/index.php?page=envelope&id={env_id}",{"csrf":csrf(b.decode()),"action":"send_draft"})
 check("illegal send completed rejected", "Cannot send" in b.decode())
@@ -423,7 +428,7 @@ check("team member sees team envelope", "Team envelope" in b.decode())
 s,url,b=other.req("/index.php")
 check("non-team member cannot see team envelope", "Team envelope" not in b.decode())
 # approver flow
-url,html=make_envelope(admin,"Approve me","1 | Ann Approver | ann@example.com | Manager | | approver\n2 | Sid Signer | sid@example.com | Client |")
+url,html=make_envelope(admin,"Approve me","1 | Ann Approver | ann@example.com | Manager | | approver\n2 | Sid Signer | sid@example.com | Client |",{"fields":"2; signature; Signature; 1; 10; 78; 1;"})
 alink=links_in(html)[-1]; ac2=Client(); s,url,b=ac2.req(raw_url=alink); h=b.decode()
 check("approver page", "Approve: Approve me" in h and "Approve document" in h)
 s,url,b=ac2.req(raw_url=alink,data={"csrf":csrf(h),"action":"approve","consent":"1"})
@@ -444,7 +449,7 @@ m=re.search(r"(http[^\s<]*page=download_token&(?:amp;)?token=[0-9a-f]{64})",b.de
 check("download token created", bool(m))
 dlink=m.group(1).replace("&amp;","&"); dtok=token_of(dlink); dc3=Client()
 s,url,b=dc3.req(raw_url=dlink)
-check("download token page", "Download: Consulting agreement" in b.decode())
+check("download token page", "Your completed copy" in b.decode() and "Consulting agreement" in b.decode())
 s,url,pdfb=dc3.req(raw_url=dlink+"&kind=signed")
 check("download token signed PDF", pdfb.startswith(b"%PDF-"))
 db_exec("UPDATE download_tokens SET expires_at='2000-01-01 00:00:00'")
@@ -558,7 +563,7 @@ s,url,b=admin.req("/index.php?page=settings",{"csrf":csrf(h),"org_name":"Acme Si
 sc=Client(); s,url,b=sc.req("/index.php?page=signup"); h=b.decode()
 check("signup page open when enabled", "Create account" in h)
 s,url,b=sc.req("/index.php?page=signup",{"csrf":csrf(h),"name":"Sue Signup","email":"sue@example.com","password":"signup-password-123"})
-check("signup creates member session", "Envelopes" in b.decode())
+check("signup creates member session", "What do you want to do?" in b.decode())
 # 2FA setup for mia (member client still logged in)
 s,url,b=member.req("/index.php?page=two_step_setup"); h=b.decode()
 secret=re.search(r"<code>([A-Z2-7]{16,32})</code>",h).group(1)
@@ -577,7 +582,7 @@ check("v5 TOTP enrolment code replay rejected at login", "Wrong code" in b.decod
 _enc=db_one("SELECT totp_secret FROM users WHERE email='mia@example.com'")
 check("v5 TOTP secret encrypted at rest", bool(_enc) and str(_enc[0]).startswith("enc:v1:"), str(_enc))
 s,url,b=member.req("/index.php?page=two_step",{"csrf":csrf(b.decode()),"code":totp(secret,30)})
-check("2FA login succeeds with next-window code", "Envelopes" in b.decode())
+check("2FA login succeeds with next-window code", "What do you want to do?" in b.decode())
 # --- swarm-v4 email/cron snippet -------------------------------------------
 # Insert into test-e2e-v4.py immediately before the destructive
 # "cron: webhook retry + scheduled deletion + retention" section
@@ -726,7 +731,7 @@ check("scheduled deletion tombstone", db_one("SELECT status FROM envelopes WHERE
 check("webhook retry delivered", db_one("SELECT status FROM webhook_deliveries ORDER BY id DESC LIMIT 1")[0]=="delivered")
 # retention: set 1 day, backdate a completed envelope (api_id), cron deletes it
 s,url,b=admin.req("/index.php?page=settings"); h=b.decode()
-s,url,b=admin.req("/index.php?page=settings",{"csrf":csrf(h),"org_name":"Acme Signing","brand_color":"#1a73e8","support_email":"help@acme.example","sender_name":"Acme","webhook_url":"http://127.0.0.1:18099/hook","webhook_secret":"","retention_days":"1","allow_signup_present":"1"})
+s,url,b=admin.req("/index.php?page=settings",{"csrf":csrf(h),"org_name":"Acme Signing","brand_color":"#1a73e8","support_email":"help@acme.example","sender_name":"Acme","webhook_url":"http://127.0.0.1:18099/hook","webhook_secret":"","retention_days":"1","retention_confirm":"1","allow_signup_present":"1"})
 db_exec("UPDATE envelopes SET completed_at='2000-01-01 00:00:00' WHERE id=?",(api_id,))
 s,url,b=anon.req("/cron.php?key=test-cron-key")
 check("cron retention deletion", "retention_deleted=1" in b.decode(), b.decode())
@@ -744,7 +749,7 @@ check("login lockout after 5 failures", "temporarily locked" in b.decode())
 db_exec("UPDATE users SET failed_logins=0, locked_until=NULL WHERE email='sue@example.com'")
 # enable Part 11, confirm sue identity
 s,url,b=admin.req("/index.php?page=settings"); h=b.decode()
-s,url,b=admin.req("/index.php?page=settings",{"csrf":csrf(h),"org_name":"Acme Signing","brand_color":"#1a73e8","support_email":"help@acme.example","sender_name":"Acme","webhook_url":"http://127.0.0.1:18099/hook","webhook_secret":"","retention_days":"1","allow_signup_present":"1","allow_signup":"1","part11_present":"1","part11_mode":"1","session_timeout_minutes":"0"})
+s,url,b=admin.req("/index.php?page=settings",{"csrf":csrf(h),"org_name":"Acme Signing","brand_color":"#1a73e8","support_email":"help@acme.example","sender_name":"Acme","webhook_url":"http://127.0.0.1:18099/hook","webhook_secret":"","retention_days":"1","retention_confirm":"1","allow_signup_present":"1","allow_signup":"1","part11_present":"1","part11_mode":"1","session_timeout_minutes":"0"})
 check("Part 11 mode enabled in settings", "Part 11 mode" in b.decode())
 sue_id=db_one("SELECT id FROM users WHERE email='sue@example.com'")[0]
 s,url,b=admin.req("/index.php?page=members"); h=b.decode()
@@ -760,7 +765,7 @@ check("Part 11 anonymous signing rejected", "identity-confirmed account" in b.de
 sc.req("/index.php?page=logout")
 s,url,b=sc.req("/index.php?page=login"); h=b.decode()
 s,url,b=sc.req("/index.php?page=login",{"csrf":csrf(h),"email":"sue@example.com","password":"signup-password-123"})
-check("sue logs in for Part 11", "Envelopes" in b.decode())
+check("sue logs in for Part 11", "What do you want to do?" in b.decode())
 s,url,b=sc.req(raw_url=plink); h=b.decode()
 s,url,b=sc.req(raw_url=plink,data={"csrf":csrf(h),"consent":"1","sig_text":"Sue Signup","sig_png":"","part11_password":"wrong","meaning":"approval"})
 check("Part 11 wrong password re-entry rejected", "re-enter your account password" in b.decode())
@@ -810,7 +815,7 @@ try:
         sso_c=Client(); s,url,b=sso_c.req("/index.php?page=login")
         check("SSO button on login", "Sign in with SSO" in b.decode(), url+" "+b.decode()[:400])
         s,url,b=sso_c.req("/index.php?page=oidc_login")
-        check("mock OIDC login completes", "Envelopes" in b.decode() and "alice@example.com" in b.decode(), b.decode()[:300])
+        check("mock OIDC login completes", "What do you want to do?" in b.decode() and "alice@example.com" in b.decode(), b.decode()[:300])
         check("SSO user provisioned by verified email", db_one("SELECT COUNT(*) FROM users WHERE email='alice@example.com'")[0]==1)
     finally:
         _proc.terminate()
@@ -895,7 +900,7 @@ admin.req("/index.php?page=settings", dict(_base, csrf=csrf(h), session_timeout_
 s,url,b = admin.req("/index.php?page=logout")
 check("index: GET logout shows confirm form", "Log out" in b.decode())
 s,url,b = admin.req("/index.php")
-check("index: GET logout did not log out", "Envelopes" in b.decode())
+check("index: GET logout did not log out", "What do you want to do?" in b.decode())
 
 # unknown page 404 + array parameter injection 400
 s,url,b = admin.req("/index.php?page=no_such_page_xyz")
@@ -965,14 +970,14 @@ check("index: required checkbox enforced", "Please complete: Must agree" in b.de
 _form = {"csrf":csrf(hh),"consent":"1","sig_text":"Fay Val","sig_png":"",
          "field_"+_fids[0]:"1", "field_"+_fids[1]:"not-a-date"}
 s,url,b = _c.req(raw_url=_link, data=_form); hh = b.decode()
-check("index: invalid date field rejected", "must be a date" in b.decode())
+check("index: invalid date field rejected", "must be a valid date" in b.decode())  # Phase 0 wording: real calendar dates only
 _form = {"csrf":csrf(hh),"consent":"1","sig_text":"","sig_png":"data:image/png;base64,aGVsbG8=",
          "field_"+_fids[0]:"1", "field_"+_fids[1]:"2026-12-12"}
 s,url,b = _c.req(raw_url=_link, data=_form)
 check("index: garbage drawn signature rejected, not typed fallback", "could not be read" in b.decode())
 
 # approver cannot sign fields via a crafted generic POST
-url,h,_ = _mk("Approver idx", "1 | Amy Approve | amy@example.com | Boss | | approver\n2 | Sam Sign | sam2@example.com | C |")
+url,h,_ = _mk("Approver idx", "1 | Amy Approve | amy@example.com | Boss | | approver\n2 | Sam Sign | sam2@example.com | C |", fields="2; signature; Signature; 1; 10; 78; 1;")
 _link = links_in(h)[-1]; _c = Client(); s,url,b = _c.req(raw_url=_link); hh = b.decode()
 check("index: approver page shown", "Approve:" in b.decode() or "approver" in b.decode())
 s,url,b = _c.req(raw_url=_link, data={"csrf":csrf(hh),"consent":"1","sig_text":"Amy Approve","sig_png":""})
@@ -1033,7 +1038,7 @@ s, url, b = _core_admin.req("/index.php?page=login"); _pre_login_csrf = csrf(b.d
 s, url, b = _core_admin.req("/index.php?page=login",
                             {"csrf": _pre_login_csrf, "email": "admin@example.com",
                              "password": "test-password-123"})
-check("core: admin login for core checks", "Envelopes" in b.decode(), b.decode()[:200])
+check("core: admin login for core checks", "What do you want to do?" in b.decode(), b.decode()[:200])
 s, url, b = _core_admin.req("/index.php?page=new"); _post_login_csrf = csrf(b.decode())
 check("core: csrf token rotated after login", _post_login_csrf != _pre_login_csrf)
 
@@ -1079,7 +1084,7 @@ s, url, b = _core_admin.req(f"/index.php?page=envelope&id={_core_env_id}")
 check("core: tampered audit chain reported BROKEN", "BROKEN" in b.decode(), b.decode()[:300])
 db_exec("UPDATE audit SET detail=? WHERE id=?", (_core_row[1], _core_row[0]))
 s, url, b = _core_admin.req(f"/index.php?page=envelope&id={_core_env_id}")
-check("core: restored audit chain intact", "intact" in b.decode(), b.decode()[:300])
+check("core: restored audit chain intact", "complete and unchanged" in b.decode(), b.decode()[:300])
 
 # --- Webhook SSRF: non-http(s) scheme blocked, attempt claimed once ---
 db_exec("INSERT INTO webhook_deliveries (envelope_id,url,event,payload,secret,status,attempts,created_at) "
@@ -1426,7 +1431,7 @@ _view=json.loads(b.decode())
 check("v5 API envelope_view documents", len(_view.get("documents",[]))==2 and _view["documents"][1]["page_count"]==2, str(_view)[:300])
 # guards: void completed via web + correct_email on completed
 s,url,b=admin.req(f"/index.php?page=envelope&id={_mid}"); h=b.decode()
-s,url,b=admin.req(f"/index.php?page=envelope&id={_mid}",{"csrf":csrf(h),"action":"void"})
+s,url,b=admin.req(f"/index.php?page=envelope&id={_mid}",{"csrf":csrf(h),"action":"void","void_confirm":"1"})
 s,url,b=admin.req(f"/index.php?page=envelope&id={_mid}")
 check("v5 guard void completed blocked", '<span class="badge badge-completed">Completed</span>' in b.decode())  # selector updated 12 Dec 2026: status is now a semantic badge, not "Status: <strong>.."
 # SAML/backup/IDV routes when unconfigured / bad signature
@@ -1512,6 +1517,807 @@ check("v6 webhook secret encrypted at rest", bool(_ws) and _ws[0].startswith("en
 s,url,b=admin.req("/index.php?page=settings"); h=b.decode()
 s,url,b=admin.req("/index.php?page=webhook_secrets_migrate",{"csrf":csrf(h)})
 check("v6 webhook secrets migrate endpoint", s in (200,302), f"{s} {url}")
+
+# ---------------- Phase 0 additions ----------------
+# Rich email + personal message/subject, reminder wording, signer progress,
+# signature tabs/styles/upload/saved, guardrails, completion email/copy.
+def _p0_mail(offset): return mail_log()[offset:]
+def _p0_row(email, title):
+    return db_one("SELECT s.status,s.sig_type,s.sig_text,s.sig_file,s.sig_style,e.id,e.status FROM signers s JOIN envelopes e ON e.id=s.envelope_id WHERE s.email=? AND e.title=? ORDER BY s.id DESC LIMIT 1", (email, title))
+def _p0_downloads(segment):
+    return re.findall(r"(http[^\s]*page=download_token&kind=signed&token=[0-9a-f]+)", segment)
+
+_p0_off=len(mail_log())
+url,html=make_envelope(admin,"Phase0 invite","1 | Phase One | phase1@example.com | Client | phasecode",{
+    "fields":"1; signature; Signature; 1; 10; 78; 1;\n1; text; City; 1; 10; 60; 1;\n1; checkbox; I agree to terms; 1; 10; 50; 1;",
+    "email_subject":"Phase0 subject for you","email_message":"Phase0 personal note: please sign this week.","deadline_days":"30"})
+_p0_env=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_p0_seg=_p0_mail(_p0_off)
+check("phase0 invite custom subject/message/html/access/deadline",
+      "TO: phase1@example.com" in _p0_seg and "SUBJECT: Phase0 subject for you" in _p0_seg
+      and "Admin has asked you to sign" in _p0_seg and "Phase0 personal note" in _p0_seg
+      and "access code the sender gave you separately" in _p0_seg and "This request expires on" in _p0_seg
+      and "HTML-BODY:" in _p0_seg and "Review and sign" in _p0_seg, _p0_seg[:600])
+check("phase0 email subject/message stored",
+      db_one("SELECT email_subject,email_message FROM envelopes WHERE id=?",(_p0_env,))==("Phase0 subject for you","Phase0 personal note: please sign this week."))
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p0_env}"); h=b.decode()
+_p0_sid=re.search(r'name="action" value="reminder"><input type="hidden" name="signer_id" value="(\d+)"',h).group(1)
+_p0_off=len(mail_log())
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p0_env}",{"csrf":csrf(h),"action":"reminder","signer_id":_p0_sid})
+_p0_seg=_p0_mail(_p0_off); _p0_link=links_in(b.decode())[-1]
+check("phase0 reminder visibly a reminder",
+      "SUBJECT: Reminder: Phase0 subject for you" in _p0_seg and "sent you a reminder" in _p0_seg
+      and "Phase0 personal note" in _p0_seg and "HTML-BODY:" in _p0_seg, _p0_seg[:600])
+_p0c=Client(); s,url,b=_p0c.req(raw_url=_p0_link); h=b.decode()
+check("phase0 access code gate before sign page", "Access code required" in h)
+s,url,b=_p0c.req(raw_url=_p0_link,data={"csrf":csrf(h),"action":"unlock","access_code":"phasecode"}); h=b.decode()
+_p0_fids=list(dict.fromkeys(re.findall(r'name="field_(\d+)"',h)))
+check("phase0 sign page progress/tabs/styles/upload",
+      "3 required fields to complete" in h and 'id="sign-progress-bar"' in h
+      and all(x in h for x in ["Type","Draw","Upload","Caveat","Dancing Script","Great Vibes","Sacramento",'name="sig_upload"','data-required="1"'])
+      and "Saved signature" not in h and len(_p0_fids)==2, h[:500])
+_p0_form={"csrf":csrf(h),"sig_source":"typed","sig_text":"Phase One","sig_style":"dancing","sig_png":"",
+          f"field_{_p0_fids[0]}":"Sydney"}
+s,url,b=_p0c.req(raw_url=_p0_link,data=_p0_form); h=b.decode()
+check("phase0 early submit banner + repopulation",
+      "Please complete: Consent, I agree to terms" in h and 'value="Sydney"' in h
+      and 'value="dancing" checked' in h and 'name="sig_source" id="sig_source" value="typed"' in h, h[:600])
+_p0_form.update({"csrf":csrf(h),"consent":"1",f"field_{_p0_fids[1]}":"1","sig_source":"upload"})
+s,url,b=_p0c.req(raw_url=_p0_link,data=_p0_form,files={"sig_upload":("sig.php",b"<?php echo 1; ?>","application/x-php")}); h=b.decode()
+check("phase0 invalid signature upload rejected, signer pending",
+      "Upload a PNG or JPEG" in h and _p0_row("phase1@example.com","Phase0 invite")[0]=="pending", h[:500])
+_p0_off=len(mail_log())
+_p0_form.update({"csrf":csrf(h),"sig_source":"typed"})
+s,url,b=_p0c.req(raw_url=_p0_link,data=_p0_form); h=b.decode()
+_p0_seg=_p0_mail(_p0_off); _p0_row1=_p0_row("phase1@example.com","Phase0 invite")
+check("phase0 typed style signs + completion email to signer",
+      "Download signed PDF" in h and _p0_row1[0]=="signed" and _p0_row1[1]=="typed"
+      and _p0_row1[4]=="dancing" and bool(_p0_row1[3]) and (STORAGE/_p0_row1[3]).read_bytes()[:8]==b"\x89PNG\r\n\x1a\n"
+      and "TO: phase1@example.com" in _p0_seg and 'SUBJECT: "Phase0 invite" is fully signed' in _p0_seg
+      and "HTML-BODY:" in _p0_seg and bool(_p0_downloads(_p0_seg)), str(_p0_row1)+" "+_p0_seg[:500])
+s,url,b=Client().req(raw_url=_p0_downloads(_p0_seg)[0])
+check("phase0 completion email link downloads signed PDF with image stamp",
+      s==200 and b[:5]==b"%PDF-" and (b"/Subtype /Image" in b or b"/XObject" in b), f"{s} {len(b)}")
+s,url,b=_p0c.req(raw_url=_p0_link); h=b.decode(); _p0_off=len(mail_log())
+s,url,b=_p0c.req(raw_url=_p0_link,data={"csrf":csrf(h),"action":"email_copy"})
+check("phase0 completed screen email-copy resend",
+      "Copy emailed to phase1@example.com" in b.decode() and "TO: phase1@example.com" in _p0_mail(_p0_off)
+      and bool(_p0_downloads(_p0_mail(_p0_off))), b.decode()[:400])
+
+# Upload-a-signature valid PNG stamps as uploaded image.
+url,html=make_envelope(admin,"Phase0 upload","1 | Upload Signer | upload1@example.com | Client |")
+_p0_link=links_in(html)[-1]; _p0c=Client(); s,url,b=_p0c.req(raw_url=_p0_link); h=b.decode()
+_p0_png=base64.b64decode(drawn_png_datauri().split(",",1)[1])
+s,url,b=_p0c.req(raw_url=_p0_link,data={"csrf":csrf(h),"consent":"1","sig_source":"upload","sig_text":"","sig_png":""},
+                 files={"sig_upload":("signature.png",_p0_png,"image/png")})
+_p0_rowu=_p0_row("upload1@example.com","Phase0 upload")
+s2,url2,signed_u=_p0c.req(f"/index.php?page=sign_download&kind=signed&token={token_of(_p0_link)}")
+check("phase0 uploaded PNG signature stamps completed PDF",
+      "Download signed PDF" in b.decode() and _p0_rowu[1]=="uploaded" and bool(_p0_rowu[3])
+      and signed_u[:5]==b"%PDF-" and (b"/Subtype /Image" in signed_u or b"/XObject" in signed_u), str(_p0_rowu))
+
+# Saved signature: only logged-in email match can see/apply it.
+s,url,b=member.req("/index.php?page=profile"); h=b.decode()
+s,url,b=member.req("/index.php?page=profile",{"csrf":csrf(h),"action":"saved_signature","saved_sig_text":"Mia Member","saved_sig_style":"sacramento","sig_png":""})
+check("phase0 saved signature style stored",
+      "Saved signature updated" in b.decode() and db_one("SELECT saved_sig_style FROM users WHERE email='mia@example.com'")[0]=="sacramento")
+url,html=make_envelope(admin,"Phase0 saved","1 | Mia Member | mia@example.com | Client |")
+_p0_link=links_in(html)[-1]
+_p0anon=Client(); s,url,b=_p0anon.req(raw_url=_p0_link); h=b.decode()
+check("phase0 saved signature hidden from anonymous link holder", 'data-sig-tab="saved"' not in h and "Sign: Phase0 saved" in h)
+s,url,b=_p0anon.req(raw_url=_p0_link,data={"csrf":csrf(h),"consent":"1","sig_source":"saved","sig_text":"","sig_png":""})
+check("phase0 forced saved signature rejected for anonymous",
+      "No saved signature is available" in b.decode() and _p0_row("mia@example.com","Phase0 saved")[0]=="pending")
+_p0other=Client(); s,url,b=_p0other.req("/index.php?page=login"); h=b.decode()
+s,url,b=_p0other.req("/index.php?page=login",{"csrf":csrf(h),"email":"nia@example.com","password":"other-password-123"})
+s,url,b=_p0other.req(raw_url=_p0_link); h=b.decode()
+check("phase0 saved signature hidden from mismatched logged-in user", 'data-sig-tab="saved"' not in h)
+s,url,b=_p0other.req(raw_url=_p0_link,data={"csrf":csrf(h),"consent":"1","sig_source":"saved","sig_text":"","sig_png":""})
+check("phase0 forced saved signature rejected for mismatched user",
+      "No saved signature is available" in b.decode() and _p0_row("mia@example.com","Phase0 saved")[0]=="pending")
+s,url,b=member.req(raw_url=_p0_link); h=b.decode()
+check("phase0 saved signature offered to logged-in email match",
+      'data-sig-tab="saved"' in h and "Mia Member" in h and "Use the signature saved on your account" in h)
+s,url,b=member.req(raw_url=_p0_link,data={"csrf":csrf(h),"consent":"1","sig_source":"saved","sig_text":"","sig_png":""})
+_p0_rows=_p0_row("mia@example.com","Phase0 saved")
+check("phase0 saved signature applies without drawing",
+      "Download signed PDF" in b.decode() and _p0_rows[0]=="signed" and _p0_rows[2]=="Mia Member"
+      and _p0_rows[4]=="sacramento" and bool(_p0_rows[3]), str(_p0_rows))
+
+# Guardrails: Review checklist blocks send; Prepare Advanced/legend; fix then send.
+url,html=make_envelope(admin,"Phase0 guardrail","1 | Guard One | guard1@example.com | Client |\n1 | Guard Two | guard2@example.com | Client |",
+    {"draft":"1","fields":"1; signature; Signature; 1; 10; 78; 1;","email_subject":"Guard subject","email_message":"Guard note"})
+_p0_gid=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+s,url,b=admin.req(f"/index.php?page=review&id={_p0_gid}"); h=b.decode()
+check("phase0 review guardrail checklist names missing signature + email",
+      "Before you send" in h and "Guard Two has no signature field" in h and "Guard subject" in h
+      and "Guard note" in h and "<button disabled" in h, h[:600])
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p0_gid}"); h=b.decode()
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p0_gid}",{"csrf":csrf(h),"action":"send_draft"})
+check("phase0 send-draft blocked by guardrail",
+      "Guard Two has no signature field" in b.decode() and db_one("SELECT status FROM envelopes WHERE id=?",(_p0_gid,))[0]=="draft")
+s,url,b=admin.req(f"/index.php?page=prepare&id={_p0_gid}"); h=b.decode()
+check("phase0 prepare advanced textarea + signer legend",
+      '<details class="sd-advanced">' in h and "Advanced: field lines" in h
+      and "sd-signer-legend" in h and "Guard One" in h and "Guard Two" in h and "signer-2" in h)
+s,url,b=admin.req(f"/index.php?page=prepare&id={_p0_gid}",{"csrf":csrf(h),
+    "fields":"1; signature; Signature; 1; 10; 78; 1; ; 1\n2; signature; Signature; 1; 60; 78; 1; ; 1"})
+check("phase0 prepare fix clears guardrail", "Every signer has a signature field" in b.decode())
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p0_gid}"); h=b.decode()
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p0_gid}",{"csrf":csrf(h),"action":"send_draft"})
+check("phase0 guarded draft sends after fix", db_one("SELECT status FROM envelopes WHERE id=?",(_p0_gid,))[0]=="sent")
+
+# Six signers: six colour+name legend pairs.
+_p0_six="\n".join([f"1 | {n} | six{i}@example.com | Client |" for i,n in enumerate(["Ana A","Ben B","Cyd C","Dee D","Eli E","Fay F"],1)])
+_p0_six_fields="\n".join([f"{i}; signature; Signature; 1; {5+i*10}; 78; 1;" for i in range(1,7)])
+url,html=make_envelope(admin,"Phase0 six signers",_p0_six,{"draft":"1","fields":_p0_six_fields})
+_p0_six_id=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+s,url,b=admin.req(f"/index.php?page=prepare&id={_p0_six_id}"); h=b.decode()
+check("phase0 six signers six colour+initial pairs",
+      all(f"signer-{i}" in h for i in range(1,7)) and all(x in h for x in ["Ana A","Ben B","Cyd C","Dee D","Eli E","Fay F",">AA<",">FF<"]))
+
+# Phase 2 supersedes Phase 0: multi-document templates are preserved.
+_p0_tpl_before=db_one("SELECT COUNT(*) FROM templates")[0]
+s,url,b=admin.req(f"/index.php?page=envelope&id={_mid}"); h=b.decode()
+s,url,b=admin.req(f"/index.php?page=envelope&id={_mid}",{"csrf":csrf(h),"action":"save_template","template_name":"Phase0 multi template"})
+check("phase2 multi-document template preserved (was phase0 refusal)",
+      "Template saved: Phase0 multi template (2 documents)" in b.decode()
+      and db_one("SELECT COUNT(*) FROM templates")[0]==_p0_tpl_before+1, b.decode()[:500])
+
+# Prepare preserves doc_index for multi-document drafts.
+s,url,b=admin.req("/index.php?page=new"); h=b.decode()
+_p0_d={"csrf":csrf(h),"title":"Phase0 multi prepare","signers":"1 | Multi Prep | multiprep@example.com | Client |",
+       "fields":"1; signature; Signature; 1; 10; 78; 1; ; 1\n1; text; Annex note; 1; 10; 60; 1; ; 2",
+       "deadline_days":"30","reminder_days":"0","copy_recipients":"","draft":"1"}
+s,url,b=admin.req("/index.php?page=new",_p0_d,{"pdf":("main.pdf",sample_pdf(),"application/pdf"),
+    "documents[]":[("annex.pdf",sample_pdf_2page(),"application/pdf")]})
+_p0_mpid=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+s,url,b=admin.req(f"/index.php?page=prepare&id={_p0_mpid}"); h=b.decode()
+check("phase0 prepare multi-doc selector + doc lines",
+      "Document" in h and "prepare_doc" in h and "Annex note; 1; 10; 60; 1; ; 2" in h, h[:600])
+s,url,b=admin.req(f"/index.php?page=prepare&id={_p0_mpid}",{"csrf":csrf(h),
+    "fields":"1; signature; Signature; 1; 10; 78; 1; ; 1\n1; text; Annex note; 1; 10; 60; 1; ; 2"})
+check("phase0 prepare preserves doc_index",
+      db_one("SELECT doc_index FROM fields WHERE envelope_id=? AND label='Annex note'",(_p0_mpid,))[0]==1
+      and "Review: Phase0 multi prepare" in b.decode())
+
+# Waiting screen + completion emails to both signers + resend.
+url,html=make_envelope(admin,"Phase0 waiting","1 | Wait One | wait1@example.com | Client |\n1 | Wait Two | wait2@example.com | Client |",
+    {"fields":"1; signature; Signature; 1; 10; 78; 1;\n2; signature; Signature; 1; 60; 78; 1;",
+     "email_subject":"Waiting subject","email_message":"Waiting note"})
+_p0_links=list(dict.fromkeys(links_in(html))); _p0_by={}
+for _lnk in _p0_links:
+    _c=Client(); s,url,b=_c.req(raw_url=_lnk); _h=b.decode()
+    _p0_by["one" if "Hello Wait One" in _h else "two"]=(_c,_lnk,_h)
+check("phase0 two signer links issued", set(_p0_by)=={"one","two"}, str(_p0_links))
+_c,_lnk,_h=_p0_by["one"]
+s,url,b=_c.req(raw_url=_lnk,data={"csrf":csrf(_h),"consent":"1","sig_source":"typed","sig_text":"Wait One","sig_style":"caveat","sig_png":""}); h=b.decode()
+check("phase0 waiting screen progress + email promise",
+      "1 of 2 signed" in h and "Waiting for the other signers" in h and "Email me a copy when complete" in h, h[:500])
+s,url,b=_c.req(raw_url=_lnk,data={"csrf":csrf(h),"action":"email_copy"})
+check("phase0 waiting email-copy promise", "We will email you a copy as soon as everyone has signed" in b.decode())
+_c2,_lnk2,_h2=_p0_by["two"]; _p0_off=len(mail_log())
+s,url,b=_c2.req(raw_url=_lnk2,data={"csrf":csrf(_h2),"consent":"1","sig_source":"typed","sig_text":"Wait Two","sig_style":"great-vibes","sig_png":""})
+_p0_seg=_p0_mail(_p0_off)
+check("phase0 completion emails both signers",
+      "Download signed PDF" in b.decode() and "TO: wait1@example.com" in _p0_seg and "TO: wait2@example.com" in _p0_seg
+      and _p0_seg.count('SUBJECT: "Phase0 waiting" is fully signed')>=2 and len(_p0_downloads(_p0_seg))>=2, _p0_seg[:700])
+s,url,b=_c.req(raw_url=_lnk); h=b.decode(); _p0_off=len(mail_log())
+s,url,b=_c.req(raw_url=_lnk,data={"csrf":csrf(h),"action":"email_copy"})
+check("phase0 waiting signer resend delivers copy link",
+      "Copy emailed to wait1@example.com" in b.decode() and "TO: wait1@example.com" in _p0_mail(_p0_off)
+      and bool(_p0_downloads(_p0_mail(_p0_off))))
+
+# New-envelope guardrail error repopulates entered values (file must be re-chosen).
+_p0_before=db_one("SELECT COUNT(*) FROM envelopes")[0]
+s,url,b=admin.req("/index.php?page=new"); h=b.decode()
+s,url,b=admin.req("/index.php?page=new",{"csrf":csrf(h),"title":"Phase0 blocked create",
+    "signers":"1 | Blocked Signer | blocked@example.com | Client |","fields":"1; text; City; 1; 10; 60; 1;",
+    "copy_recipients":"","email_subject":"Blocked subject","email_message":"Blocked note","deadline_days":"30","reminder_days":"0"},
+    {"pdf":("blocked.pdf",sample_pdf(),"application/pdf")}); h=b.decode()
+check("phase0 new send blocked + values repopulated",
+      "Blocked Signer has no signature field" in h and 'value="Phase0 blocked create"' in h
+      and 'value="Blocked subject"' in h and "Blocked note" in h and "blocked@example.com" in h
+      and db_one("SELECT COUNT(*) FROM envelopes")[0]==_p0_before, h[:700])
+
+# Optional signature field can be left blank honestly (no name stamp).
+url,html=make_envelope(admin,"Phase0 optional signature","1 | Optional Sig | optional@example.com | Client |",
+    {"fields":"1; signature; Signature; 1; 10; 78; 0;\n1; text; City; 1; 10; 60; 1;"})
+_p0_link=links_in(html)[-1]; _p0c=Client(); s,url,b=_p0c.req(raw_url=_p0_link); h=b.decode()
+_p0_fids=list(dict.fromkeys(re.findall(r'name="field_(\d+)"',h)))
+check("phase0 optional signature not counted in progress",
+      "1 required field to complete" in h and "Your signature" in h and "(optional)" in h, h[:500])
+s,url,b=_p0c.req(raw_url=_p0_link,data={"csrf":csrf(h),"consent":"1","sig_source":"typed","sig_text":"","sig_png":"",
+                                          f"field_{_p0_fids[0]}":"Sydney"})
+_p0_rowo=_p0_row("optional@example.com","Phase0 optional signature")
+check("phase0 optional signature blank recorded as none",
+      "Download signed PDF" in b.decode() and _p0_rowo[0]=="signed" and _p0_rowo[1]=="none" and not _p0_rowo[3], str(_p0_rowo))
+
+# Template + API email subject/message pass-through.
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p0_env}"); h=b.decode()
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p0_env}",{"csrf":csrf(h),"action":"save_template","template_name":"Phase0 template"})
+_p0_tpl=db_one("SELECT id FROM templates WHERE name='Phase0 template' ORDER BY id DESC LIMIT 1")[0]
+_p0_off=len(mail_log())
+s,url,b=admin.req(f"/index.php?page=template_use&id={_p0_tpl}"); h=b.decode()
+s,url,b=admin.req(f"/index.php?page=template_use&id={_p0_tpl}",{"csrf":csrf(h),"mode":"single","title":"Phase0 template mail",
+    "signers":"Tpl One | tpl1@example.com",
+    "deadline_days":"30","reminder_days":"0","copy_recipients":"",
+    "email_subject":"Template subject","email_message":"Template note"})
+check("phase0 template subject/message wired",
+      "Phase0 template mail" in b.decode() and "SUBJECT: Template subject" in _p0_mail(_p0_off)
+      and "Template note" in _p0_mail(_p0_off), b.decode()[:500])
+_p0_off=len(mail_log())
+s,url,b=anon.req("/api.php",{"title":"Phase0 API mail",
+    "signers_json":json.dumps([{"name":"Api Phase","email":"apiphase@example.com","group":1}]),
+    "fields_json":json.dumps([{"signer":1,"type":"signature","label":"Signature","page":1,"x":10,"y":78,"required":True}]),
+    "email_subject":"API subject","email_message":"API note","deadline_days":"30"},
+    {"pdf":("api-phase.pdf",sample_pdf(),"application/pdf")},headers=hdr)
+check("phase0 API subject/message wired",
+      s==201 and "SUBJECT: API subject" in _p0_mail(_p0_off) and "API note" in _p0_mail(_p0_off),
+      f"{s} {b.decode()[:300]}")
+
+
+# ---------------- Phase 1 additions ----------------
+# Document-rendered signing: viewer config/assets, guided/welcome counts,
+# adopt-once initials, review consent version in audit, delegate/reassign.
+url,html=make_envelope(admin,"Phase1 rendered","1 | Render One | render1@example.com | Client |\n1 | Render Two | render2@example.com | Witness |",{
+    "fields":"1; signature; Signature; 1; 10; 78; 1;\n1; initials; Initials; 1; 10; 62; 1;\n1; initials; Initials again; 1; 60; 62; 1;\n1; text; City; 1; 10; 48; 1;\n1; date; Date; 1; 60; 78; 1;\n2; signature; Signature; 1; 60; 82; 1;",
+    "allow_delegate":"1"})
+_p1_env=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_p1_links=list(dict.fromkeys(links_in(html)))
+_p1c=Client(); _p1_link=None; h=""
+for _l in _p1_links:
+    _c=Client(); s,url,b=_c.req(raw_url=_l)
+    if "Hello Render One" in b.decode(): _p1c,_p1_link,h=_c,_l,b.decode()
+check("phase1 sign page viewer/welcome/guided/modal/review/delegate",
+      _p1_link is not None and 'id="doc-viewer"' in h and 'assets/pdfjs/pdf.min.js' in h
+      and 'assets/sign.js' in h and "window.HANKO_SIGN" in h
+      and "4 required fields" in h and "Get Started" in h
+      and "Adopt your signature" in h and "Adopt and sign" in h
+      and "Review and sign" in h and "disclosure" not in h.lower().split("consent_version")[0][-200:]
+      and 'name="consent_version" value="2026-12-13.1"' in h
+      and "Assign to someone else" in h and "Review and sign" in h
+      and "(document 1, page 1)" not in h, h[:700])
+check("phase1 viewer config has own + muted other signer fields",
+      '"signerName":"Render Two"' in h and '"own":false' in h and '"own":true' in h
+      and '"url":"index.php?page=sign_original' in h, h[h.find("HANKO_SIGN"):h.find("HANKO_SIGN")+700])
+# Bundled assets served same-origin, no CDN anywhere on the sign page
+for _asset in ["/assets/pdfjs/pdf.min.js","/assets/pdfjs/pdf.worker.min.js","/assets/sign.js","/assets/sigpad.js",
+               "/assets/pdfjs/standard_fonts/FoxitSerif.pfb","/assets/pdfjs/LICENSE"]:
+    s,url,b=anon.req(_asset)
+    check("phase1 bundled asset "+_asset, s==200 and len(b)>100, f"{s} {len(b)}")
+check("mobile signature pad markup (undo/preview/rotate hint/viewport-fit)",
+      'assets/sigpad.js' in h and 'id="pad-undo"' in h and 'id="initials-undo"' in h
+      and 'id="pad-preview-wrap"' in h and 'sd-rotate-hint' in h
+      and 'viewport-fit=cover' in h and 'class="sd-sig-canvas"' in h, h[:700])
+check("phase1 sign page has no external requests",
+      not re.search(r'(src|href)="https?://', h), h[:400])
+# Signer UI fixes (16 Dec 2026): name prefill only on the first name
+# field, label-driven input types, no Log in link, steps not pre-ticked.
+_p1_h=h
+url,html=make_envelope(admin,"Signer UI fields","1 | Casey Ui | caseyui@example.com | Employee |",{
+    "fields":"1; name; Full name; 1; 10; 20; 1;\n1; name; Next of kin name; 1; 10; 26; 1;\n"
+             "1; text; Email; 1; 10; 32; 1;\n1; text; Mobile phone; 1; 10; 38; 1;\n"
+             "1; number; Postcode; 1; 10; 44; 1;\n1; number; Date of birth; 1; 10; 50; 1;\n"
+             "1; number; BSB; 1; 10; 56; 0;\n1; signature; Signature; 1; 10; 78; 1;"})
+_ui_link=links_in(html)[-1]; _uic=Client(); s,url,b=_uic.req(raw_url=_ui_link); h=b.decode()
+check("signer name prefilled only into first name field",
+      h.count('value="Casey Ui"')==1 and 'data-prefilled="1"' in h
+      and "Next of kin name" in h, h[h.find("Next of kin")-200:h.find("Next of kin")+300])
+check("signer input types follow the label, never number spinboxes",
+      'type="email"' in h and 'type="tel"' in h and '<input type="number"' not in h
+      and 'inputmode="numeric"' in h and 'data-au-date="1"' in h
+      and 'placeholder="DD/MM/YYYY"' in h, h[:700])
+check("signer page has no Log in link and steps are not pre-ticked",
+      'page=login' not in h and 'id="guided-prompt"' in h
+      and '<li aria-current="step"><span class="sd-step-n">1</span>Read</li>' in h
+      and 'is-done"><span class="sd-step-n">' not in h.split('id="sign-steps"')[1][:300], h[:700])
+s,url,b=anon.req("/assets/sign.js"); _signjs=b.decode()
+s,url,b=anon.req("/theme.css"); _css=b.decode()
+check("guided flow wording and overlay geometry in shipped assets",
+      "Next required field" in _signjs and "Next optional field" in _signjs
+      and "Next req." not in _signjs and "inferLabelsFromText" in _signjs
+      and ".sd-field-overlay{position:absolute;inset:auto;box-sizing:border-box" in _css
+      and "min-height:44px;min-width:min(180px" in _css)
+# v6.1.5: idle pill text sits inside the pill at phone fit width
+# (block controls, no baseline offset, 19px centred minimum), idle
+# fields shrink on blur, the guided button names its target field,
+# and guided zoom never widens the page past the viewer.
+check("idle pill rendering, blur shrink, named guided button, zoom clamp",
+      ".sd-overlay-body{height:100%;line-height:0}" in _css
+      and ".sd-overlay-body input,.sd-overlay-body select,.sd-overlay-body textarea{" in _css
+      and "display:block;width:100%;height:100%;min-height:0" in _css
+      and "--idle-min-h:19px" in _css
+      and "transform:translateY(calc((var(--placed-h) - var(--idle-min-h)) / 2))" in _css
+      and "Math.max(boxH, Math.min(19, gapH - 2))" in _signjs
+      and "ov.addEventListener('focusout'" in _signjs
+      and "function nextGuidedTarget()" in _signjs
+      and "'Next required field: '" in _signjs
+      and "'Next optional field: '" in _signjs
+      and "fitZoomCap" in _signjs
+      and "inline: 'nearest'" in _signjs
+      and "inline: 'center'" not in _signjs)
+# Fallback form still signs with no JS: adopt-once initials apply to both
+# initials fields, consent version recorded on signer + audit chain.
+_p1_fids=list(dict.fromkeys(re.findall(r'name="field_(\d+)"',_p1_h)))
+s,url,b=_p1c.req(raw_url=_p1_link,data={"csrf":csrf(_p1_h),"consent":"1","consent_version":"2026-12-13.1",
+    "sig_source":"typed","sig_text":"Render One","sig_style":"dancing","sig_png":"",
+    "initials_text":"R.O.","initials_style":"dancing","initials_png":"",
+    f"field_{_p1_fids[2]}":"Sydney",f"field_{_p1_fids[3]}":"2026-12-13"})
+check("phase1 fallback-form sign completes", "Thank you" in b.decode(), b.decode()[:400])
+_p1_row=db_one("SELECT consent_version,initials_text,initials_file,initials_style FROM signers WHERE envelope_id=? AND email='render1@example.com'",(_p1_env,))
+check("phase1 consent version + adopted initials stored",
+      _p1_row[0]=="2026-12-13.1" and _p1_row[1]=="R.O." and bool(_p1_row[2]) and _p1_row[3]=="dancing", str(_p1_row))
+check("phase1 initials applied to every initials field",
+      db_one("SELECT COUNT(*) FROM fields WHERE envelope_id=? AND type='initials' AND value='R.O.'",(_p1_env,))[0]==2)
+check("phase1 consent version in audit",
+      db_one("SELECT COUNT(*) FROM audit WHERE envelope_id=? AND event='consent' AND detail LIKE '%disclosure version 2026-12-13.1%'",(_p1_env,))[0]==1)
+# Stale consent version is refused, signer stays pending
+url,html=make_envelope(admin,"Phase1 stale consent","1 | Stale One | stale1@example.com | Client |",{"allow_delegate":"1"})
+_p1_link=links_in(html)[-1]; _p1c=Client(); s,url,b=_p1c.req(raw_url=_p1_link); h=b.decode()
+s,url,b=_p1c.req(raw_url=_p1_link,data={"csrf":csrf(h),"consent":"1","consent_version":"1999-01-01.0",
+    "sig_source":"typed","sig_text":"Stale One","sig_png":""})
+check("phase1 stale consent version refused",
+      "consent disclosure has been updated" in b.decode()
+      and db_one("SELECT status FROM signers WHERE email='stale1@example.com'")[0]=="pending", b.decode()[:300])
+# Delegate: old link dies, new signer emailed + can sign, sender/original/
+# co-signer notified, audit chain shows the delegation.
+_p1_off=len(mail_log())
+url,html=make_envelope(admin,"Phase1 delegate","1 | Wrong Person | wrong@example.com | Client | code999\n1 | Co Signer | cosigner@example.com | Witness |",{
+    "fields":"1; signature; Signature; 1; 10; 78; 1;\n2; signature; Signature; 1; 60; 78; 1;",
+    "allow_delegate":"1"})
+_p1_env=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_p1_old=None; _p1c=None; h=""
+for _l in dict.fromkeys(links_in(html)):
+    _c=Client(); s,url,b=_c.req(raw_url=_l)
+    if "Access code required" in b.decode():
+        s,url,b=_c.req(raw_url=_l,data={"csrf":csrf(b.decode()),"action":"unlock","access_code":"code999"})
+        _p1_old,_p1c,h=_l,_c,b.decode()
+check("phase1 delegate offered to gated signer after unlock",
+      _p1_old is not None and "Assign to someone else" in h, h[:300])
+_p1_off=len(mail_log())
+s,url,b=_p1c.req(raw_url=_p1_old,data={"csrf":csrf(h),"action":"delegate",
+    "delegate_name":"Right Person","delegate_email":"right@example.com",
+    "delegate_reason":"I left the company; Right Person owns this now."})
+check("phase1 delegate confirmation page",
+      "Assigned to Right Person" in b.decode() and "Your link no longer works" in b.decode(), b.decode()[:400])
+_p1_seg=_p0_mail(_p1_off)
+check("phase1 delegate emails new signer invite",
+      "TO: right@example.com" in _p1_seg and "page=sign&token=" in _p1_seg, _p1_seg[:600])
+check("phase1 delegate emails sender + original + co-signer",
+      "TO: admin@example.com" in _p1_seg and "TO: wrong@example.com" in _p1_seg
+      and "TO: cosigner@example.com" in _p1_seg
+      and "assigned" in _p1_seg and "I left the company" in _p1_seg, _p1_seg[:900])
+check("phase1 delegate reason not shared with co-signer",
+      _p1_seg.count("I left the company")==4, str(_p1_seg.count("I left the company")))
+_ec=Client(); s,url,b=_ec.req(raw_url=_p1_old)
+check("phase1 old delegate link revoked", "Link not valid" in b.decode(), b.decode()[:200])
+check("phase1 delegate audit + signer row updated, access code cleared",
+      db_one("SELECT COUNT(*) FROM audit WHERE envelope_id=? AND event='delegated' AND detail LIKE '%Wrong Person%Right Person%'",(_p1_env,))[0]==1
+      and db_one("SELECT name,email,access_code_hash,delegated_from FROM signers WHERE envelope_id=? AND email='right@example.com'",(_p1_env,))[:3]==("Right Person","right@example.com",None)
+      and "Wrong Person" in (db_one("SELECT delegated_from FROM signers WHERE envelope_id=? AND email='right@example.com'",(_p1_env,))[0] or ""))
+_p1_new=[l for l in links_in(_p1_seg) if l!=_p1_old][-1]
+_nc=Client(); s,url,b=_nc.req(raw_url=_p1_new); h=b.decode()
+check("phase1 new signer opens delegated link without old access code",
+      "Hello Right Person" in h and "Access code required" not in h, h[:300])
+s,url,b=_nc.req(raw_url=_p1_new,data={"csrf":csrf(h),"consent":"1","consent_version":"2026-12-13.1",
+    "sig_source":"typed","sig_text":"Right Person","sig_png":""})
+check("phase1 delegated signer signs", "Thank you" in b.decode(), b.decode()[:300])
+# Delegate refused when sender opted out, and to a duplicate signer email
+url,html=make_envelope(admin,"Phase1 no delegate","1 | Locked One | locked1@example.com | Client |")
+_p1_link=links_in(html)[-1]; _p1c=Client(); s,url,b=_p1c.req(raw_url=_p1_link); h=b.decode()
+check("phase1 delegate hidden when sender opted out", "Assign to someone else" not in h, h[:300])
+s,url,b=_p1c.req(raw_url=_p1_link,data={"csrf":csrf(h),"action":"delegate",
+    "delegate_name":"Sneaky","delegate_email":"sneaky@example.com","delegate_reason":""})
+check("phase1 delegate POST refused when opted out",
+      "has not allowed" in b.decode()
+      and db_one("SELECT email FROM signers WHERE email IN ('locked1@example.com','sneaky@example.com') ORDER BY id DESC LIMIT 1")[0]=="locked1@example.com",
+      b.decode()[:300])
+url,html=make_envelope(admin,"Phase1 delegate dup","1 | Dup One | dup1@example.com | Client |\n1 | Dup Two | dup2@example.com | Witness |",{
+    "fields":"1; signature; Signature; 1; 10; 78; 1;\n2; signature; Signature; 1; 60; 78; 1;","allow_delegate":"1"})
+_p1_link=None; _p1c=None; h=""
+for _l in dict.fromkeys(links_in(html)):
+    _c=Client(); s,url,b=_c.req(raw_url=_l)
+    if "Hello Dup One" in b.decode(): _p1_link,_p1c,h=_l,_c,b.decode()
+s,url,b=_p1c.req(raw_url=_p1_link,data={"csrf":csrf(h),"action":"delegate",
+    "delegate_name":"Dup Two","delegate_email":"dup2@example.com","delegate_reason":""})
+check("phase1 delegate to existing signer refused",
+      "already a signer" in b.decode()
+      and db_one("SELECT COUNT(*) FROM signers WHERE email='dup1@example.com' AND status='pending'")[0]==1, b.decode()[:300])
+# Approver sees rendered document + disclosure, consent version recorded
+url,html=make_envelope(admin,"Phase1 approver","1 | Ann Approver2 | ann2@example.com | Manager | | approver\n2 | Sid Signer2 | sid2@example.com | Client |",
+    {"fields":"2; signature; Signature; 1; 10; 78; 1;","allow_delegate":"1"})
+_p1_link=links_in(html)[-1]; _p1c=Client(); s,url,b=_p1c.req(raw_url=_p1_link); h=b.decode()
+check("phase1 approver viewer + disclosure + delegate",
+      'id="doc-viewer"' in h and "Before you sign" in h and "Assign to someone else" in h
+      and 'name="consent_version" value="2026-12-13.1"' in h, h[:500])
+s,url,b=_p1c.req(raw_url=_p1_link,data={"csrf":csrf(h),"action":"approve","consent":"1","consent_version":"2026-12-13.1"})
+check("phase1 approver consent version recorded",
+      db_one("SELECT consent_version FROM signers WHERE email='ann2@example.com'")[0]=="2026-12-13.1")
+
+
+
+# ---------- Phase 2: field editor, w/h geometry, recipients, templates ----------
+
+def _p2_image_widths(pdf_bytes):
+    import zlib as _z
+    widths = [float(x[0]) for x in re.findall(rb"q ([\d.]+) 0 0 ([\d.]+) ([\d.]+) ([\d.]+) cm", pdf_bytes)]
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.S):
+        try: dec = _z.decompress(m.group(1))
+        except Exception: continue
+        widths += [float(x[0]) for x in re.findall(rb"q ([\d.]+) 0 0 ([\d.]+) ([\d.]+) ([\d.]+) cm", dec)]
+    return widths
+
+def _p2_json(client, path, obj, csrf_tok=None):
+    req = urllib.request.Request(BASE + path, data=json.dumps(obj).encode(),
+        headers={"Content-Type": "application/json", **({"X-CSRF-Token": csrf_tok} if csrf_tok else {})})
+    try:
+        with client.opener.open(req, timeout=30) as resp:
+            return resp.status, resp.read().decode()
+    except urllib.error.HTTPError as ex:
+        return ex.code, ex.read().decode()
+
+# w/h defaults for old field lines + explicit size/default stored
+url,html=make_envelope(admin,"Phase2 geometry","1 | Geo One | geo1@example.com | Client |",
+    {"draft":"1","fields":"1; signature; Signature; 1; 10; 78; 1;\n1; text; City; 1; 10; 60; 1; ; 1; 12; 6; Sydney"})
+_p2_gid=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_p2_rows=db_one("SELECT w,h FROM fields WHERE envelope_id=? AND type='signature'",(_p2_gid,))
+check("phase2 old field line gets default w/h", _p2_rows and abs(_p2_rows[0]-22)<0.01 and abs(_p2_rows[1]-5)<0.01, str(_p2_rows))
+_p2_rows=db_one("SELECT w,h,default_value FROM fields WHERE envelope_id=? AND label='City'",(_p2_gid,))
+check("phase2 explicit w/h/default stored", _p2_rows and _p2_rows[0]==12 and _p2_rows[1]==6 and _p2_rows[2]=="Sydney", str(_p2_rows))
+
+# Prepare editor page + auto-save endpoint validation/auth/state
+s,url,b=admin.req(f"/index.php?page=prepare&id={_p2_gid}"); h=b.decode()
+check("phase2 prepare editor config + assets",
+      'id="field-editor"' in h and "prepare_save" in h and "prepare_doc" in h
+      and "assets/editor.js" in h and "assets/pdfjs/pdf.min.js" in h
+      and 'name="theme-color" content="#1a73e8"' in h and "apple-touch-icon" in h, h[:500])
+_p2_csrf=re.search(r'"csrf":"([0-9a-f]+)"',h).group(1)
+_p2_fields=[{"signer":1,"type":"signature","label":"Signature","page":1,"x":10,"y":70,"w":44,"h":10,"required":True,"doc_index":0},
+            {"signer":1,"type":"text","label":"<script>alert(1)</script>","page":1,"x":10,"y":55,"w":20,"h":3,"required":False,"doc_index":0,"default":"Hello"}]
+_st,_body=_p2_json(admin,f"/index.php?page=prepare_save&id={_p2_gid}",{"fields":_p2_fields},_p2_csrf)
+check("phase2 editor auto-save ok", _st==200 and json.loads(_body).get("ok") is True, f"{_st} {_body[:200]}")
+check("phase2 auto-saved resized geometry in DB",
+      db_one("SELECT w,h FROM fields WHERE envelope_id=? AND type='signature'",(_p2_gid,))==(44.0,10.0))
+s,url,b=admin.req(f"/index.php?page=prepare&id={_p2_gid}"); h=b.decode()
+check("phase2 label XSS escaped in editor page", "<script>alert(1)</script>" not in h and "alert(1)" in h)
+_st,_body=_p2_json(admin,f"/index.php?page=prepare_save&id={_p2_gid}",
+    {"fields":[{"signer":1,"type":"bogus","label":"X","page":1,"x":1,"y":1,"doc_index":0}]},_p2_csrf)
+check("phase2 auto-save rejects unknown type", _st==422, f"{_st} {_body[:200]}")
+_st,_body=_p2_json(admin,f"/index.php?page=prepare_save&id={_p2_gid}",
+    {"fields":[{"signer":9,"type":"text","label":"X","page":1,"x":1,"y":1,"doc_index":0}]},_p2_csrf)
+check("phase2 auto-save rejects signer not in envelope", _st==422, f"{_st} {_body[:200]}")
+_st,_body=_p2_json(admin,f"/index.php?page=prepare_save&id={_p2_gid}",
+    {"fields":[{"signer":1,"type":"text","label":"X","page":1,"x":1,"y":1,"doc_index":5}]},_p2_csrf)
+check("phase2 auto-save rejects doc_index out of range", _st==422, f"{_st} {_body[:200]}")
+_st,_body=_p2_json(Client(),f"/index.php?page=prepare_save&id={_p2_gid}",{"fields":_p2_fields},_p2_csrf)
+check("phase2 auto-save denied anonymous", _st in (401,403,404,419), f"{_st} {_body[:200]}")
+_st,_body=_p2_json(admin,f"/index.php?page=prepare_save&id={_p2_gid}",{"fields":_p2_fields},"0"*64)
+check("phase2 auto-save CSRF enforced", _st==419, f"{_st} {_body[:200]}")
+# sent envelope fields are not mutated by auto-save
+url,html=make_envelope(admin,"Phase2 sent lock","1 | Lock One | lock1@example.com | Client |")
+_p2_sid=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+s,url,b=admin.req("/index.php?page=new"); _p2_csrf2=csrf(b.decode())
+_st,_body=_p2_json(admin,f"/index.php?page=prepare_save&id={_p2_sid}",{"fields":_p2_fields},_p2_csrf2)
+check("phase2 auto-save refused on sent envelope", _st==409, f"{_st} {_body[:200]}")
+# prepare_doc auth
+s,url,b=admin.req(f"/index.php?page=prepare_doc&id={_p2_gid}&doc=0")
+check("phase2 prepare_doc serves PDF to owner", s==200 and b[:5]==b"%PDF-", f"{s}")
+s,url,b=Client().req(f"/index.php?page=prepare_doc&id={_p2_gid}&doc=0")
+check("phase2 prepare_doc denied anonymous", s!=200 or b[:5]!=b"%PDF-", f"{s}")
+
+# Structured recipients (signers_json) + invalid email + contacts typeahead
+s,url,b=admin.req("/index.php?page=new"); h=b.decode()
+check("phase2 new envelope structured recipients + editor",
+      'id="recipient-rows"' in h and 'name="signers_json"' in h and 'id="field-editor"' in h
+      and "assets/recipients.js" in h and "Paste recipients" not in h, h[:400])
+_p2_d={"csrf":csrf(h),"title":"Phase2 recipients","signers_json":json.dumps([
+        {"group":1,"name":"Rita Repeat","email":"rita@example.com","role":"Client","kind":"signer"},
+        {"group":1,"name":"Rob Repeat","email":"rob@example.com","role":"Witness","kind":"signer"}]),
+       "fields":"1; signature; Signature; 1; 10; 78; 1;\n2; signature; Signature; 1; 60; 78; 1;",
+       "deadline_days":"30","reminder_days":"0","copy_recipients":"","draft":"1"}
+_ft=re.search(r'name="form_token" value="([0-9a-f]+)"',h)
+if _ft: _p2_d["form_token"]=_ft.group(1)
+s,url,b=admin.req("/index.php?page=new",_p2_d,{"pdf":("a.pdf",sample_pdf(),"application/pdf")})
+check("phase2 structured recipients create envelope", "page=envelope" in url, url+" "+b.decode()[:300])
+s,url,b=admin.req("/index.php?page=contacts&q=Rit"); _p2_contacts=json.loads(b.decode()).get("contacts",[])
+check("phase2 contacts typeahead finds past recipient by 3 letters",
+      any(c["email"]=="rita@example.com" for c in _p2_contacts), b.decode()[:300])
+s,url,b=Client().req("/index.php?page=contacts&q=Rit")
+check("phase2 contacts denied anonymous", s==401, f"{s} {b[:100]}")
+s,url,b=admin.req("/index.php?page=new"); h=b.decode()
+_p2_bad={"csrf":csrf(h),"title":"Phase2 bad email","signers_json":json.dumps([
+        {"group":1,"name":"Bad Email","email":"not-an-email","kind":"signer"}]),
+       "fields":"1; signature; Signature; 1; 10; 78; 1;","deadline_days":"30","reminder_days":"0","copy_recipients":""}
+_ft=re.search(r'name="form_token" value="([0-9a-f]+)"',h)
+if _ft: _p2_bad["form_token"]=_ft.group(1)
+s,url,b=admin.req("/index.php?page=new",_p2_bad,{"pdf":("a.pdf",sample_pdf(),"application/pdf")})
+check("phase2 invalid recipient email rejected server-side",
+      "page=envelope" not in url and "Bad signer email" in b.decode(), b.decode()[:300])
+
+# 3-document envelope -> template preserves all 3 + field targeting -> use -> sign
+s,url,b=admin.req("/index.php?page=new"); h=b.decode()
+_p2_d={"csrf":csrf(h),"title":"Phase2 three docs","signers":"1 | Trio Signer | trio@example.com | Client |",
+       "fields":"1; signature; Signature; 1; 10; 78; 1; ; 1; 30; 8;\n1; text; Doc two note; 1; 10; 60; 1; ; 2; 25; 3; Second\n1; text; Doc three note; 1; 10; 60; 1; ; 3; 25; 3; Third",
+       "deadline_days":"30","reminder_days":"0","copy_recipients":"","draft":"1"}
+_ft=re.search(r'name="form_token" value="([0-9a-f]+)"',h)
+if _ft: _p2_d["form_token"]=_ft.group(1)
+s,url,b=admin.req("/index.php?page=new",_p2_d,{"pdf":("one.pdf",sample_pdf(),"application/pdf"),
+    "documents[]":[("two.pdf",sample_pdf(),"application/pdf"),("three.pdf",sample_pdf_2page(),"application/pdf")]})
+_p2_tid_env=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+check("phase2 3-doc envelope fields target each doc",
+      db_one("SELECT COUNT(DISTINCT doc_index) FROM fields WHERE envelope_id=?",(_p2_tid_env,))[0]==3)
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p2_tid_env}"); h=b.decode()
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p2_tid_env}",{"csrf":csrf(h),"action":"save_template","template_name":"Phase2 trio template"})
+check("phase2 template saves all 3 documents", "Template saved: Phase2 trio template (3 documents)" in b.decode(), b.decode()[:400])
+_p2_tpl=db_one("SELECT id,documents_json FROM templates WHERE name='Phase2 trio template' ORDER BY id DESC LIMIT 1")
+check("phase2 template documents_json holds 3 docs",
+      _p2_tpl and len(json.loads(_p2_tpl[1]))==3, str(_p2_tpl)[:300])
+s,url,b=admin.req(f"/index.php?page=template_use&id={_p2_tpl[0]}"); h=b.decode()
+check("phase2 template use shows 3 documents + role rows",
+      "3 documents" in h and 'id="recipient-rows"' in h, h[:500])
+_p2_use={"csrf":csrf(h),"mode":"single","title":"Phase2 trio sent",
+         "signers_json":json.dumps([{"group":1,"name":"Trio Signer","email":"trio2@example.com","kind":"signer"}]),
+         "copy_recipients":"","email_subject":"","email_message":"","deadline_days":"30","reminder_days":"0"}
+_ft=re.search(r'name="form_token" value="([0-9a-f]+)"',h)
+if _ft: _p2_use["form_token"]=_ft.group(1)
+s,url,b=admin.req(f"/index.php?page=template_use&id={_p2_tpl[0]}",_p2_use)
+_p2_sent_id=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+check("phase2 template round-trip envelope has 3 docs",
+      db_one("SELECT COUNT(*) FROM envelope_documents WHERE envelope_id=?",(_p2_sent_id,))[0]==3)
+check("phase2 template round-trip fields keep doc targeting + size",
+      db_one("SELECT COUNT(DISTINCT doc_index) FROM fields WHERE envelope_id=?",(_p2_sent_id,))[0]==3
+      and db_one("SELECT w FROM fields WHERE envelope_id=? AND type='signature'",(_p2_sent_id,))[0]==30.0)
+_p2_link=links_in(b.decode())[-1]
+_p2c=Client(); s,url,b=_p2c.req(raw_url=_p2_link); _sh=b.decode()
+_p2_fids=list(dict.fromkeys(re.findall(r'name="field_(\d+)"',_sh)))
+check("phase2 default values prefill signer form", 'value="Second"' in _sh and 'value="Third"' in _sh, _sh[:600])
+_form={"csrf":csrf(_sh),"consent":"1","consent_version":"2026-12-13.1","sig_text":"Trio Signer","sig_png":drawn_png_datauri(),"sig_source":"drawn"}
+for _fid in _p2_fids: _form[f"field_{_fid}"]="Done"
+s,url,b=_p2c.req(raw_url=_p2_link,data=_form)
+check("phase2 3-doc envelope signs and completes",
+      db_one("SELECT status FROM envelopes WHERE id=?",(_p2_sent_id,))[0]=="completed", b.decode()[:300])
+s,url,b=admin.req(f"/index.php?page=download&id={_p2_sent_id}&kind=signed")
+check("phase2 merged signed PDF has all docs + appendix",
+      s==200 and b[:5]==b"%PDF-" and (b"/Count 5" in b or b.count(b"/Type /Page")>=5), f"{s} {len(b)}")
+# Resized signature stamp geometry: 30% of 595pt page = 178.5pt wide image placement
+_p2_cms=_p2_image_widths(b)
+check("phase2 stamped signature honours resized width",
+      any(abs(w-178.5)<3 for w in _p2_cms), str(_p2_cms))
+
+# Pre-Phase2 shaped data: NULL w/h still signs and stamps at default size
+url,html=make_envelope(admin,"Phase2 legacy null size","1 | Legacy One | legacy1@example.com | Client |")
+_p2_lid=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+db_exec("UPDATE fields SET w=NULL,h=NULL,default_value=NULL WHERE envelope_id=?",(_p2_lid,))
+_p2_link=links_in(html)[-1]
+_p2c=Client(); s,url,b=_p2c.req(raw_url=_p2_link); _sh=b.decode()
+s,url,b=_p2c.req(raw_url=_p2_link,data={"csrf":csrf(_sh),"consent":"1","consent_version":"2026-12-13.1",
+    "sig_text":"Legacy One","sig_png":drawn_png_datauri(),"sig_source":"drawn"})
+check("phase2 legacy NULL w/h envelope still completes",
+      db_one("SELECT status FROM envelopes WHERE id=?",(_p2_lid,))[0]=="completed", b.decode()[:300])
+s,url,b=admin.req(f"/index.php?page=download&id={_p2_lid}&kind=signed")
+_p2_cms=_p2_image_widths(b)
+check("phase2 legacy signature stamps at default 22% width",
+      any(abs(w-130.9)<4 for w in _p2_cms), str(_p2_cms))
+
+
+
+# --- Phase 3 checks ---
+# Preview as signer 2, mobile width, completed sample fills; read-only
+url,html=make_envelope(admin,"Phase3 preview","1 | P One | p1@example.com | Client |\n1 | P Two | p2@example.com | Client |",
+    {"fields":"1; signature; Signature; 1; 10; 78; 1;\n2; signature; Signature; 1; 10; 60; 1;\n2; text; Notes; 1; 10; 40; 0;"})
+_p3_env=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_p3_s2=db_one("SELECT id FROM signers WHERE envelope_id=? AND email='p2@example.com'",(_p3_env,))[0]
+_audit_before=db_one("SELECT COUNT(*) FROM audit WHERE envelope_id=?",(_p3_env,))[0]
+s,url,b=admin.req(f"/index.php?page=preview_as_signer&id={_p3_env}&signer={_p3_s2}&width=mobile&completed=1"); _h=b.decode()
+check("phase3 preview signer2 mobile completed", "Preview" in _h and "P Two" in _h and ("is-mobile" in _h or "420px" in _h), _h[:400])
+check("phase3 preview read-only no sign form", 'id="signform"' not in _h and "read_only" in _h)
+check("phase3 preview writes no audit", db_one("SELECT COUNT(*) FROM audit WHERE envelope_id=?",(_p3_env,))[0]==_audit_before)
+# Edit signers preserves fields
+url,html=make_envelope(admin,"Phase3 edit signers","1 | Edit Me | editme@example.com | Client |",
+    {"fields":"1; signature; Signature; 1; 10; 78; 1;\n1; text; Notes; 1; 10; 60; 0;","draft":"1"})
+_p3_eid=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+s,url,b=admin.req(f"/index.php?page=signers_edit&id={_p3_eid}"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=signers_edit&id={_p3_eid}",
+    {"csrf":csrf(_h),"signers":"1 | Edit Me | editme-fixed@example.com | Client |"})
+check("phase3 edit signers keeps fields", db_one("SELECT COUNT(*) FROM fields WHERE envelope_id=?",(_p3_eid,))[0]==2
+      and db_one("SELECT email FROM signers WHERE envelope_id=?",(_p3_eid,))[0]=="editme-fixed@example.com", b.decode()[:300])
+# Template for bulk + direct links
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p3_env}"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p3_env}",{"csrf":csrf(_h),"action":"save_template","template_name":"Phase3 template"})
+_p3_tpl=db_one("SELECT id FROM templates WHERE name='Phase3 template' ORDER BY id DESC LIMIT 1")[0]
+# CSV bulk: 20 rows, 2 bad -> preview flags, 18 send, results link envelopes
+_rows=["title,name,email"]+[f"Bulk {i},Bulk User {i},bulk{i}@example.com" for i in range(1,19)]+["Bad 1,,not-an-email","Bad 2,No Email,"]
+s,url,b=admin.req(f"/index.php?page=template_use&id={_p3_tpl}"); _h=b.decode()
+_ft=re.search(r'name="form_token" value="([0-9a-f]+)"',_h)
+_d={"csrf":csrf(_h),"mode":"csv_preview","csv":"\n".join(_rows),"fallback_signers":"Other | other@example.com","deadline_days":"30","email_subject":"","email_message":""}
+if _ft: _d["form_token"]=_ft.group(1)
+s,url,b=admin.req(f"/index.php?page=template_use&id={_p3_tpl}",_d); _h=b.decode()
+check("phase3 csv preview flags bad rows", "18 of 20" in _h and "Skipped" in _h and "not a valid email" in _h, _h[:600])
+_ft=re.search(r'name="form_token" value="([0-9a-f]+)"',_h)
+_d={"csrf":csrf(_h),"mode":"csv_confirm","mapping_json":"{}","fallback_signers":"Other | other@example.com","deadline_days":"30","email_subject":"","email_message":""}
+if _ft: _d["form_token"]=_ft.group(1)
+s,url,b=admin.req(f"/index.php?page=template_use&id={_p3_tpl}",_d); _h=b.decode()
+check("phase3 csv bulk sent 18", db_one("SELECT COUNT(*) FROM envelopes WHERE title GLOB 'Bulk [0-9]*'")[0]==18, _h[:600])
+check("phase3 csv results link envelopes", _h.count("page=envelope")>=18, _h[:400])
+# Direct link: create, signed-out sign, disable refuses, audit distinguishes
+s,url,b=admin.req(f"/index.php?page=direct_links&template={_p3_tpl}"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=direct_links&template={_p3_tpl}",
+    {"csrf":csrf(_h),"action":"create_direct_link","role_index":"0","access_code":"open123","expires_days":"30",
+     "max_uses":"0","label":"","envelope_title":"Direct {name}","fallback_signers":"Other | other@example.com","deadline_days":"30"})
+_h=b.decode(); _m=re.search(r'data-copy-link="(http[^"]*page=direct[^"]*)"',_h.replace("&amp;","&"))
+check("phase3 direct link created with QR", bool(_m) and "<svg" in _h, _h[:500])
+_direct=_m.group(1)
+_anon=Client(); s,url,b=_anon.req(raw_url=_direct); _h=b.decode()
+check("phase3 direct landing signed out", "Start signing" in _h, _h[:300])
+s,url,b=_anon.req(raw_url=_direct,data={"csrf":csrf(_h),"token":urllib.parse.parse_qs(urllib.parse.urlparse(_direct).query)["token"][0],
+    "name":"Direct Dana","email":"dana@example.com","access_code":"open123"})
+check("phase3 direct start reaches sign page", "page=sign" in url, url)
+check("phase3 direct audit distinguishes", bool(db_one("SELECT 1 FROM audit WHERE event='direct_link'")))
+_lid=db_one("SELECT id FROM direct_links ORDER BY id DESC LIMIT 1")[0]
+s,url,b=admin.req(f"/index.php?page=direct_links&template={_p3_tpl}"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=direct_links&template={_p3_tpl}",
+    {"csrf":csrf(_h),"action":"toggle_direct_link","link_id":str(_lid),"enable":"0"})
+_anon2=Client(); s,url,b=_anon2.req(raw_url=_direct)
+check("phase3 disabled direct link refuses", "not available" in b.decode(), b.decode()[:300])
+# Attachment field: upload ID PDF, download, certificate lists, virus note
+url,html=make_envelope(admin,"Phase3 attachment","1 | Att Ann | ann@example.com | Client |",
+    {"fields":"1; signature; Signature; 1; 10; 78; 1;\n1; attachment; ID document; 1; 10; 60; 1;","attach_signed_pdf":"1"})
+_p3_aid=int(re.search(r"page=envelope&id=(\d+)",url).group(1)); _link=links_in(html)[-1]
+_ac=Client(); s,url,b=_ac.req(raw_url=_link); _h=b.decode()
+check("phase3 attachment input + virus note", 'type="file"' in _h and "not virus-scanned" in _h, _h[:400])
+_afid=re.search(r'name="field_(\d+)"[^>]*accept=',_h).group(1)
+s,url,b=_ac.req(raw_url=_link,data={"csrf":csrf(_h),"consent":"1","consent_version":"2026-12-13.1",
+    "sig_text":"Att Ann","sig_source":"typed"},files={f"field_{_afid}":("id.pdf",sample_pdf(),"application/pdf")})
+check("phase3 attachment envelope completes", db_one("SELECT status FROM envelopes WHERE id=?",(_p3_aid,))[0]=="completed", b.decode()[:400])
+_att=db_one("SELECT id FROM signer_attachments WHERE envelope_id=?",(_p3_aid,))
+check("phase3 attachment stored", bool(_att))
+s,url,b=admin.req(f"/index.php?page=attachment_download&id={_att[0]}")
+check("phase3 attachment downloads", s==200 and b[:5]==b"%PDF-")
+s,url,b=admin.req(f"/index.php?page=download&id={_p3_aid}&kind=cert")
+check("phase3 certificate lists attachment", b"id.pdf" in b, str(len(b)))
+_mail=(STORAGE/"mail.log").read_text(errors="ignore") if (STORAGE/"mail.log").exists() else ""
+check("phase3 completion email attaches signed pdf", "ATTACHMENT:" in _mail )
+# Blank signature rejected
+url,html=make_envelope(admin,"Phase3 blank sig","1 | Blank Bob | bob@example.com | Client |")
+_link=links_in(html)[-1]; _bc=Client(); s,url,b=_bc.req(raw_url=_link); _h=b.decode()
+_blank="data:image/png;base64,"+base64.b64encode(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082")).decode()
+s,url,b=_bc.req(raw_url=_link,data={"csrf":csrf(_h),"consent":"1","consent_version":"2026-12-13.1",
+    "sig_text":"Blank Bob","sig_png":_blank,"sig_source":"drawn"})
+check("phase3 blank signature rejected", db_one("SELECT status FROM signers WHERE email='bob@example.com' ORDER BY id DESC LIMIT 1")[0]=="pending", b.decode()[:300])
+# In-person host: picker, identity, dashboard locked, sign, hand back
+url,html=make_envelope(admin,"Phase3 host","1 | Host Hannah | hannah@example.com | Client |")
+_p3_hid=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_hsid=db_one("SELECT id FROM signers WHERE envelope_id=?",(_p3_hid,))[0]
+s,url,b=admin.req(f"/index.php?page=host&id={_p3_hid}"); _h=b.decode()
+check("phase3 host picker", "Hannah" in _h, _h[:300])
+s,url,b=admin.req(f"/index.php?page=host&id={_p3_hid}",{"csrf":csrf(_h),"signer_id":str(_hsid)})
+_h=b.decode()
+check("phase3 host identity screen", "identity" in _h.lower(), _h[:400])
+s,url,b=admin.req("/index.php")
+check("phase3 host dashboard locked", "host_done" in url or "Hand" in b.decode(), url)
+s,url,b=admin.req(f"/index.php?page=host_done"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=host_done",{"csrf":csrf(_h),"reason":"returned","host_password":"wrong-pass"})
+check("phase3 host wrong password stays locked", "host_done" in url or "password" in b.decode().lower(), url)
+s,url,b=admin.req(f"/index.php?page=host_done"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=host_done",{"csrf":csrf(_h),"reason":"returned","host_password":"test-password-123"})
+check("phase3 host password returns", "host_done" not in url, url)
+
+
+# --- Phase 4 checks ---
+_anon4=Client(); s,url,b=_anon4.req("/index.php?page=help"); _h=b.decode()
+check("phase4 help index grouped", "Help guides" in _h and "place-fields" in _h and "sign-a-document" in _h, _h[:300])
+s,url,b=_anon4.req("/index.php?page=help&topic=place-fields"); _h=b.decode()
+check("phase4 help topic", "Place" in _h and "sd-help-steps" in _h, _h[:300])
+# Formula + conditional: hidden required field must not block; total computed server-side
+_cond='{"field":"Status","op":"equals","value":"Yes"}'
+url,html=make_envelope(admin,"Phase4 formula","1 | Fay Formula | fay@example.com | Client |",
+    {"fields":"1; signature; Signature; 1; 10; 78; 1;\n1; number; Qty; 1; 10; 60; 1;\n1; number; Price; 1; 30; 60; 1;\n"
+              "1; formula; Total; 1; 50; 60; 0; ; 1; 18; 2.4; ; [Qty] * [Price];\n"
+              "1; dropdown; Status; 1; 10; 50; 1; Yes,No;\n"
+              "1; text; Extra detail; 1; 30; 50; 1; ; 1; 24; 2.4; ; ; "+_cond})
+_p4_env=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_p4_link=links_in(html)[-1]; _p4c=Client(); s,url,b=_p4c.req(raw_url=_p4_link); _h=b.decode()
+check("phase4 formula+conditional rendered", "data-formula" in _h and "data-conditional" in _h and "Calculated automatically" in _h, _h[:400])
+_p4_fids={r[1]:r[0] for r in [db_one("SELECT id,label FROM fields WHERE envelope_id=? AND label=?",(_p4_env,lbl)) for lbl in ["Qty","Price","Total","Status","Extra detail"]]}
+s,url,b=_p4c.req(raw_url=_p4_link,data={"csrf":csrf(_h),"consent":"1","consent_version":"2026-12-13.1",
+    "sig_text":"Fay Formula","sig_png":drawn_png_datauri(),"sig_source":"drawn",
+    f"field_{_p4_fids['Qty']}":"3",f"field_{_p4_fids['Price']}":"14",
+    f"field_{_p4_fids['Total']}":"9999",f"field_{_p4_fids['Status']}":"No",f"field_{_p4_fids['Extra detail']}":""})
+check("phase4 hidden conditional does not block + completes",
+      db_one("SELECT status FROM envelopes WHERE id=?",(_p4_env,))[0]=="completed", b.decode()[:400])
+check("phase4 formula computed server-side not trusted from POST",
+      db_one("SELECT value FROM fields WHERE id=?",(_p4_fids['Total'],))[0]=="42")
+check("phase4 formula audited inputs vs output",
+      bool(db_one("SELECT 1 FROM audit WHERE envelope_id=? AND event='formula_evaluated'",(_p4_env,))))
+# Comments: private per-signer threads + sender reply
+url,html=make_envelope(admin,"Phase4 comments","1 | Quinn One | quinn@example.com | Client |\n1 | Ruth Two | ruth@example.com | Client |",
+    {"fields":"1; signature; Signature; 1; 10; 78; 1;\n2; signature; Signature; 1; 10; 60; 1;"})
+_p4_cenv=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_p4_links=links_in(html)
+_qc=Client(); s,url,b=_qc.req(raw_url=_p4_links[-2] if len(_p4_links)>=2 else _p4_links[-1]); _h=b.decode()
+# find Quinn's link by greeting
+for _l in _p4_links:
+    _tc=Client(); _s,_u,_b=_tc.req(raw_url=_l)
+    if "Hello Quinn One" in _b.decode(): _qc=_tc; _p4_qlink=_l; _h=_b.decode()
+    if "Hello Ruth Two" in _b.decode(): _p4_rlink=_l
+s,url,b=_qc.req(raw_url=_p4_qlink,data={"csrf":csrf(_h),"action":"comment","comment_body":"Is clause 4 negotiable?"})
+check("phase4 signer question stored", bool(db_one("SELECT 1 FROM signer_comments WHERE envelope_id=? AND body LIKE '%clause 4%'",(_p4_cenv,))))
+_rc=Client(); s,url,b=_rc.req(raw_url=_p4_rlink); _h=b.decode()
+check("phase4 comments private between signers", "clause 4" not in _h, _h[:300])
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p4_cenv}"); _h=b.decode()
+check("phase4 sender sees question", "clause 4" in _h and "Signer questions" in _h, _h[:300])
+_qsid=db_one("SELECT id FROM signers WHERE envelope_id=? AND email='quinn@example.com'",(_p4_cenv,))[0]
+s,url,b=admin.req(f"/index.php?page=envelope_comment_reply&id={_p4_cenv}",
+    {"csrf":csrf(_h),"signer_id":str(_qsid),"comment_body":"Yes, clause 4 can change."})
+s,url,b=_qc.req(raw_url=_p4_qlink); _h=b.decode()
+check("phase4 signer sees sender reply", "clause 4 can change" in _h, _h[:300])
+# Phone-pad capture: start, draw on phone page, poll, sign page receives it
+url,html=make_envelope(admin,"Phase4 phone pad","1 | Pam Phone | pam@example.com | Client |")
+_p4_penv=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_p4_plink=links_in(html)[-1]; _pc=Client(); s,url,b=_pc.req(raw_url=_p4_plink); _h=b.decode()
+check("phase4 phone pad panel on sign page", "Draw on my phone" in _h, _h[:300])
+s,url,b=_pc.req(raw_url=_p4_plink,data={"csrf":csrf(_h),"action":"phone_pad_start","ajax":"1"})
+_p4_phone=json.loads(b.decode())
+check("phase4 phone pad link + QR created", _p4_phone.get("ok") and "phone_pad" in _p4_phone.get("url","") and "<svg" in _p4_phone.get("qr_svg",""), str(_p4_phone)[:300])
+_phc=Client(); s,url,b=_phc.req(raw_url=_p4_phone["url"]); _h=b.decode()
+check("phase4 phone pad page", "Draw your signature" in _h and "phone-pad-canvas" in _h, _h[:300])
+s,url,b=_phc.req(raw_url=_p4_phone["url"],data={"csrf":csrf(_h),
+    "token":urllib.parse.parse_qs(urllib.parse.urlparse(_p4_phone["url"]).query)["token"][0],
+    "sig_png":drawn_png_datauri()})
+check("phase4 phone signature accepted", "Signature sent" in b.decode(), b.decode()[:300])
+_tok=token_of(_p4_plink)
+s,url,b=_pc.req(f"/index.php?page=phone_pad_poll&token={_tok}")
+check("phase4 phone pad poll done", json.loads(b.decode()).get("status")=="done", b.decode()[:200])
+s,url,b=_pc.req(raw_url=_p4_plink); _h=b.decode()
+check("phase4 sign page received phone signature", "Signature received from your phone" in _h, _h[:300])
+s,url,b=_pc.req(raw_url=_p4_plink,data={"csrf":csrf(_h),"consent":"1","consent_version":"2026-12-13.1",
+    "sig_text":"Pam Phone","sig_png":drawn_png_datauri(),"sig_source":"drawn"})
+check("phase4 phone-pad envelope completes",
+      db_one("SELECT status FROM envelopes WHERE id=?",(_p4_penv,))[0]=="completed", b.decode()[:300])
+# Evidence: ID cards + interim certificate
+s,url,b=admin.req(f"/index.php?page=envelope&id={_p4_penv}"); _h=b.decode()
+check("phase4 signature ID card on envelope", "Signature ID cards" in _h and "Pam Phone" in _h, _h[:300])
+s,url,b=admin.req(f"/index.php?page=interim_certificate&id={_p4_cenv}"); _h=b.decode()
+check("phase4 interim certificate", "Interim audit certificate" in _h and "not the final" in _h.lower(), _h[:300])
+s,url,b=admin.req(f"/index.php?page=interim_certificate&id={_p4_cenv}&format=text")
+check("phase4 interim certificate download", s==200 and b"Quinn" in b, b[:200])
+# Detection: draft with labelled lines, proposals, confirm adds fields
+def _detect_pdf():
+    content=(b"BT /F1 11 Tf 50 700 Td (Signature: ____________________) Tj ET\n"
+             b"BT /F1 11 Tf 50 660 Td (Date: ____________________) Tj ET\n"
+             b"BT /F1 11 Tf 50 620 Td (Print name: ____________________) Tj ET\n")
+    objs={1:b"<< /Type /Catalog /Pages 2 0 R >>",2:b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3:b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        4:b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        5:b"<< /Length %d >>\nstream\n%s\nendstream"%(len(content),content)}
+    out=b"%PDF-1.4\n"; offs={}
+    for n in sorted(objs): offs[n]=len(out); out+=b"%d 0 obj\n%s\nendobj\n"%(n,objs[n])
+    xref=len(out); out+=b"xref\n0 6\n0000000000 65535 f \n"
+    for i in range(1,6): out+=b"%010d 00000 n \n"%offs[i]
+    out+=b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"%xref
+    return out
+s,url,b=admin.req("/index.php?page=new"); _h=b.decode()
+s,url,b=admin.req("/index.php?page=new",
+    {"csrf":csrf(_h),"title":"Phase4 detect","signers":"1 | Dee Detect | dee@example.com | Client |",
+     "fields":"1; signature; Signature; 1; 10; 78; 1;","deadline_days":"30","reminder_days":"0",
+     "copy_recipients":"","draft":"1"},
+    {"pdf":("detect.pdf",_detect_pdf(),"application/pdf")})
+_p4_denv=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+s,url,b=admin.req(f"/index.php?page=detect_fields&id={_p4_denv}"); _h=b.decode()
+check("phase4 detection proposals shown for confirmation",
+      "Suggested fields" in _h and "Nothing is added until you confirm" in _h and "Signature" in _h, _h[:500])
+_props=json.loads(re.search(r'name="proposals_json" value="([^"]+)"',_h).group(1).replace("&quot;",'"').replace("&amp;","&"))
+check("phase4 detection found signature+date", any(p["type"]=="signature" for p in _props) and any(p["type"]=="date" for p in _props), str(_props)[:300])
+_before=db_one("SELECT COUNT(*) FROM fields WHERE envelope_id=?",(_p4_denv,))[0]
+_data={"csrf":csrf(_h),"action":"apply_detected","proposals_json":json.dumps(_props)}
+for _i in range(len(_props)): _data[f"keep_{_i}"]="1"; _data[f"signer_for_{_i}"]="1"
+s,url,b=admin.req(f"/index.php?page=detect_fields&id={_p4_denv}",_data)
+check("phase4 detection confirm adds fields",
+      db_one("SELECT COUNT(*) FROM fields WHERE envelope_id=?",(_p4_denv,))[0]>_before, url)
+check("phase4 detection audited",
+      bool(db_one("SELECT 1 FROM audit WHERE envelope_id=? AND event='fields_detected'",(_p4_denv,))))
+
 # standalone v6 module suites
 import subprocess as _sp6, pathlib as _pl6
 _root6=_pl6.Path(__file__).parent
@@ -1605,8 +2411,409 @@ try:
     _c3 = Client(); _s, _u, _b = _c3.req(raw_url="http://127.0.0.1:18226/index.php?page=login"); _h = _b.decode()
     _s, _u, _b = _c3.req(raw_url="http://127.0.0.1:18226/index.php?page=login",
                          data={"csrf": csrf(_h), "email": "admin@example.com", "password": "test-password-123"})
-    check("installer admin can log in", "Envelopes" in _b.decode())
+    check("installer admin can log in", "What do you want to do?" in _b.decode())
 finally:
     _proc_i.terminate()
+
+# --- Phase 5 checks: self-fill save/convert, details sync, audit privacy ---
+# Admin is still logged in from the main flow. Fill page shell + local assets.
+s,url,b=admin.req("/index.php?page=fill"); _h=b.decode()
+check("phase5 fill page shell", s==200 and 'id="fill-root"' in _h and "HANKO_FILL" in _h
+      and "assets/fill.js" in _h and "assets/formdetect.js" in _h, _h[:400])
+check("phase5 fill page no CDN", "cdnjs" not in _h and "googleapis" not in _h and "gstatic" not in _h)
+_p5_tok=re.search(r'"csrf":"([0-9a-f]+)"',_h).group(1)
+_p5_items={"items":[
+    {"type":"text","page":1,"x":80,"y":120,"w":220,"h":18,"text":"P5SECRETVALUE","ink":"#111111","label":"Full name"},
+    {"type":"comb","page":1,"x":80,"y":160,"w":80,"h":20,"text":"AB12","ink":"#1a3fae","label":"Code",
+     "cells":[{"x":80+i*20,"y":160,"w":20,"h":20} for i in range(4)]},
+    {"type":"mark","page":1,"x":80,"y":200,"w":16,"h":16,"mark":"tick","label":"Agree"}],
+    "pages":[{"w":595,"h":842}]}
+s,url,b=admin.req("/index.php?page=fill_save",
+    {"csrf":_p5_tok,"name":"Phase5 form","items":json.dumps(_p5_items)},
+    {"file":("form.pdf",sample_pdf(),"application/pdf")})
+_p5_save=json.loads(b.decode())
+check("phase5 fill_save ok + id + hash", s==200 and _p5_save.get("ok") and _p5_save.get("id")
+      and len(_p5_save.get("hash",""))==64, b.decode()[:300])
+_p5_id=_p5_save["id"]
+_p5_row=db_one("SELECT pages,items_count,stamped FROM self_fills WHERE id=?",(_p5_id,))
+check("phase5 self_fills row stamped", _p5_row==(1,3,1), str(_p5_row))
+check("phase5 audit form_filled counts only",
+      bool(db_one("SELECT 1 FROM system_audit WHERE event='form_filled'"))
+      and not db_one("SELECT 1 FROM system_audit WHERE detail LIKE '%P5SECRETVALUE%'")
+      and not db_one("SELECT 1 FROM audit WHERE detail LIKE '%P5SECRETVALUE%'"))
+s,url,b=admin.req(f"/index.php?page=fill_download&id={_p5_id}")
+check("phase5 download stamped pdf + hash verifies",
+      s==200 and b[:5]==b"%PDF-" and hashlib.sha256(b).hexdigest()==_p5_save["hash"], str(s))
+# Invalid items are rejected, nothing stored
+_p5_bad={"items":[{"type":"bogus","page":1,"x":1,"y":1}],"pages":[{"w":595,"h":842}]}
+s,url,b=admin.req("/index.php?page=fill_save",
+    {"csrf":_p5_tok,"name":"bad","items":json.dumps(_p5_bad)},
+    {"file":("form.pdf",sample_pdf(),"application/pdf")})
+check("phase5 invalid items rejected", s==422 and json.loads(b.decode()).get("ok") is False, b.decode()[:200])
+# Convert to template: Filler role, comb field type survives
+s,url,b=admin.req("/index.php?page=fill"); _h=b.decode()
+check("phase5 saved form listed with hash", "Phase5 form" in _h and _p5_save["hash"] in _h, _h[:400])
+s,url,b=admin.req(f"/index.php?page=fill_convert&id={_p5_id}",{"csrf":csrf(_h),"mode":"template"})
+_p5_tpl=db_one("SELECT roles_json,fields_json FROM templates ORDER BY id DESC LIMIT 1")
+check("phase5 convert template comb field", bool(_p5_tpl) and "Filler" in _p5_tpl[0]
+      and '"comb"' in _p5_tpl[1] and '"checkbox"' in _p5_tpl[1], str(_p5_tpl)[:300])
+# Convert to envelope draft: source self_fill, fields carried over
+s,url,b=admin.req("/index.php?page=fill"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=fill_convert&id={_p5_id}",{"csrf":csrf(_h),"mode":"envelope"})
+_p5_env=db_one("SELECT id,status FROM envelopes WHERE source='self_fill' ORDER BY id DESC LIMIT 1")
+check("phase5 convert envelope draft self_fill", bool(_p5_env) and _p5_env[1]=="draft", str(_p5_env))
+check("phase5 envelope fields include comb",
+      bool(db_one("SELECT 1 FROM fields WHERE envelope_id=? AND type='comb'",(_p5_env[0],)))
+      and db_one("SELECT COUNT(*) FROM fields WHERE envelope_id=?",(_p5_env[0],))[0]==3)
+# Details sync: off by default, store encrypted, read back, clear, off
+s,url,b=admin.req("/index.php?page=fill"); _p5_tok=re.search(r'"csrf":"([0-9a-f]+)"',b.decode()).group(1)
+s,url,b=admin.req("/index.php?page=fill_details",{"csrf":_p5_tok,"sync":"0"})
+s,url,b=admin.req("/index.php?page=fill_details")
+check("phase5 details sync off by default", json.loads(b.decode()).get("sync") is False, b.decode()[:200])
+s,url,b=admin.req("/index.php?page=fill_details",
+    {"csrf":_p5_tok,"sync":"1","details":json.dumps({"fields":{"full_name":"P5DETAILSSECRET","mobile":"0400000000"},"custom":[]})})
+check("phase5 details sync store", s==200 and json.loads(b.decode()).get("sync") is True, b.decode()[:200])
+s,url,b=admin.req("/index.php?page=fill_details")
+check("phase5 details sync read back",
+      json.loads(b.decode()).get("details",{}).get("fields",{}).get("full_name")=="P5DETAILSSECRET", b.decode()[:200])
+_p5_enc=db_one("SELECT details_enc FROM users WHERE email='admin@example.com'")
+check("phase5 details encrypted at rest", bool(_p5_enc) and str(_p5_enc[0]).startswith("p5enc:v1:")
+      and "P5DETAILSSECRET" not in str(_p5_enc[0]), str(_p5_enc)[:120])
+s,url,b=admin.req("/index.php?page=fill_details",{"csrf":_p5_tok,"clear":"1"})
+s,url,b=admin.req("/index.php?page=fill_details")
+check("phase5 details clear removes server copy",
+      json.loads(b.decode()).get("details") is None
+      and db_one("SELECT details_enc FROM users WHERE email='admin@example.com'")[0] is None,
+      b.decode()[:200])
+s,url,b=admin.req("/index.php?page=fill_details",{"csrf":_p5_tok,"sync":"0"})
+s,url,b=admin.req("/index.php?page=fill_details")
+check("phase5 details sync off deletes", json.loads(b.decode()).get("sync") is False, b.decode()[:200])
+# Another user cannot download or convert someone else's saved form
+s,url,b=admin.req("/index.php?page=members"); _h=b.decode()
+s,url,b=admin.req("/index.php?page=members",
+    {"csrf":csrf(_h),"name":"P5 Other","email":"p5other@example.com",
+     "password":"other-password-123","role":"member"})
+_p5_other=Client(); s,url,b=_p5_other.req("/index.php?page=login"); _h=b.decode()
+s,url,b=_p5_other.req("/index.php?page=login",
+    {"csrf":csrf(_h),"email":"p5other@example.com","password":"other-password-123"})
+s,url,b=_p5_other.req(f"/index.php?page=fill_download&id={_p5_id}")
+check("phase5 other user download denied", s==404 and b[:5]!=b"%PDF-", str(s))
+s,url,b=_p5_other.req("/index.php?page=fill")
+_p5_otok=re.search(r'"csrf":"([0-9a-f]+)"',b.decode()).group(1)
+s,url,b=_p5_other.req(f"/index.php?page=fill_convert&id={_p5_id}",{"csrf":_p5_otok,"mode":"template"})
+check("phase5 other user convert denied", s==404, str(s))
+
+
+# ---------- API completion (Phase 5 + API): auth, documents, templates,
+# direct links, bulk, detect, fill, verify, webhook events ----------
+import urllib.request as _ur, urllib.error as _ue
+def _api(method, path, key=None, json_body=None, form=None, files=None, headers=None):
+    h = dict(headers or {})
+    if key: h["Authorization"] = "Bearer " + key
+    if files:
+        boundary = uuid.uuid4().hex; body = b""
+        for k, v in (form or {}).items():
+            body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
+        for k, (fn, content, ctype) in files.items():
+            body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"{fn}\"\r\nContent-Type: {ctype}\r\n\r\n".encode() + content + b"\r\n"
+        body += f"--{boundary}--\r\n".encode()
+        h["Content-Type"] = f"multipart/form-data; boundary={boundary}"
+    elif json_body is not None:
+        body = json.dumps(json_body).encode(); h["Content-Type"] = "application/json"
+    elif form is not None:
+        body = urllib.parse.urlencode(form).encode()
+    else:
+        body = b"" if method == "POST" else None
+    r = _ur.Request(BASE + path, data=body, headers=h, method=method)
+    try:
+        with _ur.urlopen(r, timeout=30) as resp:
+            return resp.status, dict(resp.headers), resp.read()
+    except _ue.HTTPError as ex:
+        return ex.code, dict(ex.headers), ex.read()
+
+# auth required on new endpoints + openapi public
+for _m, _p in [("GET","/api.php?action=documents"),("GET","/api.php?action=fills"),
+               ("POST","/api.php?action=verify"),("POST","/api.php?action=bulk_send"),
+               ("GET","/api.php?action=direct_links"),("POST","/api.php?action=template_create")]:
+    s,_,b = _api(_m, _p, json_body={} if _m=="POST" else None)
+    check(f"api auth required {_p.split('=')[-1]}", s == 401 and b'"error"' in b, f"{s} {b[:120]}")
+s,_,b = _api("GET", "/api.php?action=openapi")
+check("api openapi lists new actions", s == 200 and b"bulk_send" in b and b"fill_save" in b and b"verify" in b)
+# write key with webhook (existing api_key from earlier section)
+_hooks_before = len(hooks)
+s,_,b = _api("POST", "/api.php?action=uploads", api_key,
+              json_body={"filename":"b64.pdf","content_base64":base64.b64encode(sample_pdf()).decode()})
+_up = json.loads(b.decode())
+check("api base64 upload", s in (200,201) and _up.get("upload_id"), f"{s} {b[:200]}")
+s,_,b = _api("POST", "/api.php", api_key, form={
+    "title":"API flow agreement","upload_id":str(_up["upload_id"]),
+    "signers_json":json.dumps([{"name":"Flow Signer","email":"flow@example.com","group":1}]),
+    "fields_json":json.dumps([{"signer":1,"type":"signature","label":"Signature","page":1,"x":10,"y":78,"required":True},
+                              {"signer":1,"type":"attachment","label":"ID document","page":1,"x":10,"y":60,"required":False},
+                              {"signer":1,"type":"comb","label":"Code","page":1,"x":10,"y":50,"required":False,
+                               "options":{"cells":[{"x":0,"w":25},{"x":25,"w":25},{"x":50,"w":25},{"x":75,"w":25}]}}])})
+_flow = json.loads(b.decode())
+check("api upload->envelope sent (attachment+comb fields)", s == 201 and _flow.get("status") == "sent", f"{s} {b[:250]}")
+_flow_id = _flow["id"]
+check("api webhook envelope.sent HMAC",
+      any(b"envelope.sent" in body and (hdrs.get("X-Signature") or hdrs.get("X-signature") or "")
+          == "sha256=" + hmac.new(b"whsec_test", body, hashlib.sha256).hexdigest()
+          for hdrs, body in hooks[_hooks_before:]),
+      str([body[:80] for _, body in hooks[_hooks_before:]]))
+s,_,b = _api("GET", f"/api.php?action=signers&id={_flow_id}", api_key)
+check("api signers no token leak", s == 200 and b"flow@example.com" in b and b"token" not in b.lower(), b[:200])
+# template CRUD + direct link + bulk
+s,_,b = _api("POST", "/api.php?action=template_create", api_key,
+              form={"name":"API template","roles_json":json.dumps([{"name":"Signer","group":1}]),
+                    "fields_json":json.dumps([{"signer":1,"type":"signature","label":"Signature","page":1,"x":10,"y":78,"required":True}])},
+              files={"pdf":("tpl.pdf", sample_pdf(), "application/pdf")},
+              headers={"Idempotency-Key":"e2e-tpl-0001"})
+_tpl = json.loads(b.decode()); _tpl_id = _tpl.get("id")
+check("api template_create", s in (200,201) and _tpl_id, f"{s} {b[:200]}")
+s,_h,b = _api("POST", "/api.php?action=template_create", api_key,
+              form={"name":"API template","roles_json":json.dumps([{"name":"Signer","group":1}]),
+                    "fields_json":json.dumps([{"signer":1,"type":"signature","label":"Signature","page":1,"x":10,"y":78,"required":True}])},
+              files={"pdf":("tpl.pdf", sample_pdf(), "application/pdf")},
+              headers={"Idempotency-Key":"e2e-tpl-0001"})
+check("api template_create idempotent replay",
+      json.loads(b.decode()).get("id") == _tpl_id and (_h.get("Idempotency-Replayed") or "").lower() == "true",
+      f"{s} {_h.get('Idempotency-Replayed')} {b[:150]}")
+s,_,b = _api("POST", "/api.php?action=direct_link_create", api_key,
+              json_body={"template_id":_tpl_id,"label":"E2E link","expires_days":30})
+_dl = json.loads(b.decode())
+check("api direct_link_create url once", s in (200,201) and _dl.get("url"), f"{s} {b[:200]}")
+s,_,b = _api("GET", "/api.php?action=direct_links", api_key)
+check("api direct_links no hash leak", s == 200 and b"token_hash" not in b, b[:200])
+s,_,b = _api("POST", f"/api.php?action=direct_link_disable&id={_dl['id']}", api_key, json_body={})
+check("api direct_link_disable", s == 200, f"{s} {b[:150]}")
+s,_,b = _api("POST", "/api.php?action=bulk_send", api_key,
+              json_body={"template_id":_tpl_id,"rows":[
+                  {"name":"Bulk One","email":"bulk1@example.com"},
+                  {"name":"Bulk Two","email":"bulk2@example.com"}]},
+              headers={"Idempotency-Key":"e2e-bulk-0001"})
+_bulk = json.loads(b.decode())
+check("api bulk_send 2 rows", s in (200,201) and b"bulk1@example.com" in b and b"bulk2@example.com" in b, f"{s} {b[:300]}")
+# detect + fill + verify
+s,_,b = _api("POST", "/api.php?action=detect_fields", api_key,
+              files={"pdf":("form.pdf", sample_pdf(), "application/pdf")})
+check("api detect_fields proposals", s == 200 and b"proposal" in b.lower(), f"{s} {b[:200]}")
+s,_,b = _api("POST", "/api.php?action=fill_save", api_key,
+              form={"name":"API filled","items":json.dumps([{"type":"text","page":0,"x":60,"y":200,"size":12,"text":"API fill"}])},
+              files={"file":("form.pdf", sample_pdf(), "application/pdf")})
+_fill = json.loads(b.decode())
+check("api fill_save", s in (200,201) and _fill.get("id"), f"{s} {b[:200]}")
+s,_,b = _api("GET", "/api.php?action=fills", api_key)
+check("api fills list", s == 200 and b"API filled" in b, b[:200])
+s,_,b = _api("POST", "/api.php?action=fill_convert", api_key,
+              json_body={"fill_id":_fill["id"],"mode":"envelope","title":"API filled envelope"})
+check("api fill_convert envelope", s in (200,201), f"{s} {b[:200]}")
+_signed_hash = db_one("SELECT signed_sha256 FROM envelopes WHERE id=?", (api_id,))[0]
+s,_,b = _api("POST", "/api.php?action=verify", api_key, json_body={"sha256":_signed_hash})
+check("api verify match", s == 200 and json.loads(b.decode()).get("match") is True, f"{s} {b[:200]}")
+s,_,b = _api("POST", "/api.php?action=verify", api_key, json_body={"sha256":"0"*64})
+check("api verify no match", s == 200 and json.loads(b.decode()).get("match") is False, f"{s} {b[:200]}")
+# read-scope enforcement: create read key via UI
+s,url,b = admin.req("/index.php?page=api_keys"); _h2 = b.decode()
+s,url,b = admin.req("/index.php?page=api_keys",
+    {"csrf":csrf(_h2),"name":"Read key","scope":"read","webhook_url":"","webhook_secret":""})
+_mr = re.search(r"(sk_[0-9a-f]+)", b.decode())
+check("api read key created", bool(_mr), b.decode()[:200])
+if _mr:
+    _read_key = _mr.group(1)
+    s,_,b = _api("GET", "/api.php?action=list", _read_key)
+    check("api read key can list", s == 200, f"{s}")
+    s,_,b = _api("POST", "/api.php?action=bulk_send", _read_key,
+                  json_body={"template_id":_tpl_id,"rows":[{"name":"No","email":"no@example.com"}]})
+    check("api read key write forbidden 403", s == 403, f"{s} {b[:150]}")
+
+
+# ---------- state machines: invalid transitions rejected, terminal immutable ----------
+s,_,b = _api("POST", f"/api.php?action=void&id={api_id}", api_key, json_body={})
+check("sm void completed envelope 409", s == 409, f"{s} {b[:150]}")
+s,_,b = _api("POST", f"/api.php?action=send&id={api_id}", api_key, json_body={})
+check("sm send completed envelope 409", s == 409, f"{s} {b[:150]}")
+s,_,b = _api("POST", f"/api.php?action=remind&id={api_id}", api_key, json_body={})
+check("sm remind completed envelope 409", s == 409, f"{s} {b[:150]}")
+s,_,b = _api("POST", f"/api.php?action=void&id={_flow_id}", api_key, json_body={})
+check("sm void sent envelope ok", s == 200, f"{s} {b[:150]}")
+s,_,b = _api("POST", f"/api.php?action=void&id={_flow_id}", api_key, json_body={})
+check("sm void voided envelope 409", s == 409, f"{s} {b[:150]}")
+s,_,b = _api("POST", f"/api.php?action=send&id={_flow_id}", api_key, json_body={})
+check("sm send voided envelope 409", s == 409, f"{s} {b[:150]}")
+s,_,b = _api("POST", f"/api.php?action=direct_link_disable&id={_dl['id']}", api_key, json_body={})
+check("sm disable disabled direct link idempotent", s == 200 and b"disabled" in b, f"{s} {b[:150]}")
+check("sm terminal states unchanged in DB",
+      db_one("SELECT status FROM envelopes WHERE id=?", (api_id,))[0] in ("completed","deleted")
+      and db_one("SELECT status FROM envelopes WHERE id=?", (_flow_id,))[0] == "voided")
+
+# ---------- 6.1.1 report regressions ----------
+# Host identity: post the REAL form fields through start -> identity -> sign
+url,html=make_envelope(admin,"Host identity regression","1 | Host Heidi | heidi@example.com | Signer |")
+_hi_id=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+_hi_sid=db_one("SELECT id FROM signers WHERE envelope_id=?",(_hi_id,))[0]
+check("6.1.1 signing link masked in envelope page", "Copy link" in html and "hidden" in html, html[:300])
+s,url,b=admin.req(f"/index.php?page=host&id={_hi_id}"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=host&id={_hi_id}",{"csrf":csrf(_h),"signer_id":str(_hi_sid)})
+_h=b.decode(); _sign_url=url
+check("6.1.1 host identity form fields present", 'name="host_identity_name"' in _h and 'name="host_identity_ack"' in _h, _h[:300])
+s,url,b=admin.req(raw_url=_sign_url,data={"csrf":csrf(_h),"action":"host_identity","host_identity_name":"Wrong Name","host_identity_ack":"1"})
+check("6.1.1 host identity wrong name shows error", "exactly" in b.decode().lower() or "full name" in b.decode().lower(), b.decode()[:300])
+_h=b.decode()
+s,url,b=admin.req(raw_url=_sign_url,data={"csrf":csrf(_h),"action":"host_identity","host_identity_name":"Host Heidi","host_identity_ack":"1"})
+check("6.1.1 host identity correct name reaches sign page", "Host identity regression" in b.decode() and "host_identity_name" not in b.decode(), b.decode()[:300])
+check("6.1.1 host identity audited", db_one("SELECT COUNT(*) FROM audit WHERE envelope_id=? AND event='host_identity_confirmed'",(_hi_id,))[0]==1)
+s,url,b=admin.req(f"/index.php?page=host_done"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=host_done",{"csrf":csrf(_h),"reason":"returned","host_password":"test-password-123"})
+check("6.1.1 host hand back after identity", "host_done" not in url, url)
+# Void needs confirmation + reason in audit; no remind after void
+url,html=make_envelope(admin,"Void confirm regression","1 | Vera Void | vera@example.com | Signer |")
+_vc_id=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+s,url,b=admin.req(f"/index.php?page=envelope&id={_vc_id}"); _h=b.decode()
+check("6.1.1 signers role shown", ">Signer<" in _h, _h[:300])
+s,url,b=admin.req(f"/index.php?page=envelope&id={_vc_id}",{"csrf":csrf(_h),"action":"void"})
+check("6.1.1 void without confirm does nothing", db_one("SELECT status FROM envelopes WHERE id=?",(_vc_id,))[0]=="sent", b.decode()[:200])
+s,url,b=admin.req(f"/index.php?page=envelope&id={_vc_id}"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=envelope&id={_vc_id}",{"csrf":csrf(_h),"action":"void","void_confirm":"1","void_reason":"Sent in error"})
+_h=b.decode()
+check("6.1.1 void with confirm+reason", db_one("SELECT status FROM envelopes WHERE id=?",(_vc_id,))[0]=="voided"
+      and "Sent in error" in str(db_one("SELECT detail FROM audit WHERE envelope_id=? AND event='voided'",(_vc_id,))[0]), _h[:300])
+check("6.1.1 no remind or signing link after void", "Remind everyone waiting" not in _h and "Copy signing link" not in _h, _h[:300])
+# Draft discard
+url,html=make_envelope(admin,"Draft discard regression","1 | Dee Draft | dee2@example.com | Signer |",{"draft":"1"})
+_dd_id=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+s,url,b=admin.req(f"/index.php?page=envelope&id={_dd_id}"); _h=b.decode()
+check("6.1.1 draft discard offered", "Discard this draft" in _h, _h[:300])
+s,url,b=admin.req(f"/index.php?page=envelope&id={_dd_id}",{"csrf":csrf(_h),"action":"delete_draft","delete_confirm":"1"})
+check("6.1.1 draft discarded record gone", db_one("SELECT COUNT(*) FROM envelopes WHERE id=?",(_dd_id,))[0]==0, b.decode()[:200])
+# Direct template creation
+s,url,b=admin.req("/index.php?page=templates"); _h=b.decode()
+check("6.1.1 new template button", "New template" in _h and "template_new" in _h, _h[:300])
+s,url,b=admin.req("/index.php?page=template_new"); _h=b.decode()
+_ft=re.search(r'name="form_token" value="([0-9a-f]+)"',_h)
+_d={"csrf":csrf(_h),"name":"Direct template regression","roles":"Signer | 1","fields":""}
+if _ft: _d["form_token"]=_ft.group(1)
+s,url,b=admin.req("/index.php?page=template_new",_d,{"pdf":("tpl.pdf",sample_pdf(),"application/pdf")})
+check("6.1.1 template created directly", "Direct template regression" in b.decode()
+      and db_one("SELECT COUNT(*) FROM templates WHERE name='Direct template regression'")[0]==1, b.decode()[:300])
+# Retention short value needs confirm; settings one updates section
+s,url,b=admin.req("/index.php?page=settings"); _h=b.decode()
+check("6.1.1 settings single updates section", _h.count("Check for updates")<=1 and "update feed is off" not in _h.lower(), _h[:300])
+s,url,b=admin.req("/index.php?page=settings",{"csrf":csrf(_h),"org_name":"Acme Signing","brand_color":"#1a73e8",
+    "support_email":"help@acme.example","sender_name":"Acme","webhook_url":"","retention_days":"1"})
+check("6.1.1 short retention blocked without confirm", "retention" in b.decode().lower()
+      and db_one("SELECT v FROM settings WHERE k='retention_days'")[0]!="1", b.decode()[:300])
+# Members sole-admin UI (admin is not sole here if other admins exist; check selector defaults)
+s,url,b=admin.req("/index.php?page=members"); _h=b.decode()
+check("6.1.1 member role selector defaults to current", 'value="admin" selected' in _h or 'value="member" selected' in _h, _h[:300])
+# AU date: sign page prefill DD/MM/YYYY
+url,html=make_envelope(admin,"AU date regression","1 | Amy Au | amy@example.com | Signer |",
+    {"fields":"1; signature; Signature; 1; 10; 78; 1;\n1; date; Date; 1; 60; 78; 1;"})
+_link=links_in(html)[-1]; _ac=Client(); s,url,b=_ac.req(raw_url=_link); _h=b.decode()
+check("6.1.1 signer date DD/MM/YYYY", bool(re.search(r'placeholder="DD/MM/YYYY"',_h))
+      and bool(re.search(r'value="\d{2}/\d{2}/\d{4}"',_h)), _h[:400])
+
+
+
+# 6.1.2 retest regressions: SBOM version, API keys empty state, missing logo
+_ver=pathlib.Path(__file__).resolve().parent.parent.joinpath("VERSION").read_text().strip()
+s,url,b=admin.req("/index.php?page=settings"); _h=b.decode()
+check("6.1.2 SBOM app version matches VERSION", f"app version {_ver}" in _h, _h[:400])
+db_exec("DELETE FROM api_keys")
+s,url,b=admin.req("/index.php?page=api_keys"); _h=b.decode()
+check("6.1.2 API keys empty state", "No API keys yet. Create one below." in _h and 'colspan="9"' in _h, _h[:400])
+check("6.1.2 API keys Action header visible", ">Action</th>" in _h and "sd-sr-only\">Action" not in _h, _h[:400])
+db_exec("INSERT OR REPLACE INTO settings(k,v) VALUES('logo_name','missing-logo-regression.png')")
+s,url,b=admin.req("/index.php"); _h=b.decode()
+check("6.1.2 missing logo falls back to org initial", 'src="index.php?page=logo"' not in _h and 'class="sd-brand-initial"' in _h, _h[:400])
+db_exec("DELETE FROM settings WHERE k='logo_name'")
+
+
+# 6.1.3 templates from any envelope + template editor + field font size
+url,html=make_envelope(admin,"Font size agreement","1 | Fay Font | fay@example.com | Client |",
+    {"fields":"1; signature; Signature; 1; 10; 78; 1;\n1; text; Secret note; 1; 10; 40; 1; ; 1; 24; 2.4; PrefilledPersonal; ; ; 14"})
+_fs_id=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+check("6.1.3 font size stored on field", db_one("SELECT font_size FROM fields WHERE envelope_id=? AND label='Secret note'",(_fs_id,))[0]==14)
+_link=links_in(html)[-1]; _fc=Client(); s,url,b=_fc.req(raw_url=_link); _h=b.decode()
+check("6.1.3 signer input uses explicit font size", "font-size:14pt" in _h, _h[:400])
+_fid=db_one("SELECT id FROM fields WHERE envelope_id=? AND label='Secret note'",(_fs_id,))[0]
+s,url,b=_fc.req(raw_url=_link,data={"csrf":csrf(_h),"consent":"1","sig_text":"Fay Font","sig_png":"","field_%d"%_fid:"SignerSecretValue"})
+check("6.1.3 font envelope completed", "Thank you" in b.decode()
+      and db_one("SELECT status FROM envelopes WHERE id=?",(_fs_id,))[0]=="completed", b.decode()[:300])
+s,url,b=admin.req(f"/index.php?page=envelope&id={_fs_id}"); _h=b.decode()
+check("6.1.3 save as template offered on completed envelope", "Save as template" in _h)
+s,url,b=admin.req(f"/index.php?page=envelope&id={_fs_id}",{"csrf":csrf(_h),"action":"save_template","template_name":"Font template"})
+_tpl=db_one("SELECT fields_json,roles_json FROM templates WHERE name='Font template' ORDER BY id DESC LIMIT 1")
+check("6.1.3 template from completed strips signer values, keeps sender default",
+      _tpl is not None and "SignerSecretValue" not in _tpl[0] and "PrefilledPersonal" in _tpl[0]
+      and "Fay Font" not in _tpl[0] and "fay@example.com" not in (_tpl[0]+_tpl[1]), str(_tpl)[:400])
+check("6.1.3 template keeps label and font size",
+      "Secret note" in _tpl[0] and json.loads(_tpl[0])[1].get("font_size")==14, _tpl[0][:400])
+# Draft envelope -> template, via dashboard row action presence
+url,html=make_envelope(admin,"Draft template source","1 | Drew Draft | drew@example.com | Client |",{"draft":"1"})
+_dr_id=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+s,url,b=admin.req("/index.php"); _h=b.decode()
+check("6.1.3 dashboard card has save as template",
+      ("page=envelope&id=%d"%_dr_id) in _h and "Save as template" in _h, _h[:300])
+s,url,b=admin.req(f"/index.php?page=envelope&id={_dr_id}"); _h=b.decode()
+s,url,b=admin.req(f"/index.php?page=envelope&id={_dr_id}",{"csrf":csrf(_h),"action":"save_template","template_name":"Draft template"})
+check("6.1.3 template saved from draft",
+      db_one("SELECT COUNT(*) FROM templates WHERE name='Draft template'")[0]==1, b.decode()[:300])
+# New template goes to the field editor; editor auto-save stores font size
+s,url,b=admin.req("/index.php?page=template_new"); _h=b.decode()
+_ft=re.search(r'name="form_token" value="([0-9a-f]+)"',_h)
+_d={"csrf":csrf(_h),"name":"Editor template","roles":"Signer | 1","fields":""}
+if _ft: _d["form_token"]=_ft.group(1)
+s,url,b=admin.req("/index.php?page=template_new",_d,{"pdf":("tpl.pdf",sample_pdf(),"application/pdf")})
+_h=b.decode()
+check("6.1.3 new template opens field editor",
+      "template_edit" in url and 'id="field-editor"' in _h and "editor.js" in _h
+      and "HANKO_EDITOR" in _h and "Place fields" in _h, url+" "+_h[:300])
+_et_id=int(re.search(r"template_edit&id=(\d+)",url).group(1))
+_csrf_ed=re.search(r'"csrf":"([0-9a-f]+)"',_h).group(1)
+_req=urllib.request.Request(BASE+f"/index.php?page=template_save_fields&id={_et_id}",
+    data=json.dumps({"fields":[{"signer":1,"type":"text","label":"Big note","page":1,"x":10,"y":40,"w":30,"h":3,
+      "required":True,"options":"","doc_index":0,"default":"","formula":"","conditional":"","font_size":18},
+      {"signer":1,"type":"signature","label":"Signature","page":1,"x":10,"y":78,"w":22,"h":5,
+      "required":True,"options":"","doc_index":0,"default":"","formula":"","conditional":"","font_size":None}]}).encode(),
+    headers={"Content-Type":"application/json","X-CSRF-Token":_csrf_ed})
+with admin.opener.open(_req,timeout=30) as _resp: _save=json.loads(_resp.read().decode())
+check("6.1.3 template editor auto-save stores font size", _save.get("ok") is True
+      and json.loads(db_one("SELECT fields_json FROM templates WHERE id=?",(_et_id,))[0])[0].get("font_size")==18, str(_save))
+s,url,b=admin.req(f"/index.php?page=template_edit&id={_et_id}"); _h=b.decode()
+check("6.1.3 editing template reloads editor with fields",
+      'id="field-editor"' in _h and "Big note" in _h and "18" in _h, _h[:300])
+s,url,b=admin.req("/index.php?page=templates"); _h=b.decode()
+check("6.1.3 templates list has edit fields", "Edit fields" in _h and "template_edit" in _h)
+# Envelope created from template keeps font size
+s,url,b=admin.req(f"/index.php?page=template_use&id={_et_id}"); _h=b.decode()
+_ft=re.search(r'name="form_token" value="([0-9a-f]+)"',_h)
+_d={"csrf":csrf(_h),"title":"From editor template","signers":"1 | Eve Editor | eve@example.com | Signer |","deadline_days":"30"}
+if _ft: _d["form_token"]=_ft.group(1)
+s,url,b=admin.req(f"/index.php?page=template_use&id={_et_id}",_d)
+_new_env=int(re.search(r"page=envelope&id=(\d+)",url).group(1))
+check("6.1.3 envelope from template keeps font size",
+      db_one("SELECT font_size FROM fields WHERE envelope_id=? AND label='Big note'",(_new_env,))[0]==18, url)
+
+# 6.1.4 signer UI polish: idle text fits box, no fit-width h-scroll,
+# centred popover growth, compact signature dialog, mobile preview
+s,url,b=anon.req("/assets/sign.js"); _signjs=b.decode()
+s,url,b=anon.req("/theme.css"); _css=b.decode()
+check("6.1.4 idle overlay font scales to placed box height",
+      "fitOverlayText" in _signjs and "--idle-font-size" in _signjs
+      and "font-size:var(--idle-font-size)" in _css
+      and "clamp(9px,2.3cqw,16px)" not in _css)
+check("6.1.4 viewer has no horizontal scroll at fit width",
+      "overflow-x:hidden" in _css and ".sd-pages.is-zoomed{overflow-x:auto}" in _css
+      and "is-zoomed" in _signjs and "Math.floor(pagesHost.clientWidth" in _signjs)
+check("6.1.4 current field grows centred as a popover",
+      "positionCurrent" in _signjs and "placedH" in _signjs
+      and "box-shadow:0 10px 28px" in _css and "tag-flip" in _signjs)
+check("6.1.4 signature dialog compact, footer cannot clip",
+      ".sd-modal canvas#pad.sd-sig-canvas" in _css
+      and "#sig-modal-home{overflow-y:auto" in _css)
+check("6.1.4 mobile preview and narrow viewer hide thumbnails",
+      ".sd-p3-preview.is-mobile .sd-thumbs{display:none}" in _css
+      and "@container (max-width:48rem)" in _css
+      and "container-type:inline-size" in _css)
 
 print(f"ALL TESTS PASSED ({PASS} checks)")

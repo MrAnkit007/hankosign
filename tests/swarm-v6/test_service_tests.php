@@ -144,6 +144,39 @@ ok(!$r['ok'] && str_contains($r['diagnosis'], 'plaintext'), 'smtp plaintext AUTH
 $r = v6_test_smtp([]);
 ok(!$r['ok'], 'smtp unconfigured fails closed');
 
+
+/* -------------------------------------------------------------- Brevo API */
+$brevoCfg = ['brevo_api_key' => 'xkeysib-test-secret-key', 'mail_from' => 'sign@example.com'];
+$brevoCalls = [];
+$brevoHttp = static function (string $m, string $u, array $h, array $o) use (&$brevoCalls): array {
+    $brevoCalls[] = [$m, $u, $h, $o];
+    return ['status' => $m === 'POST' ? 201 : 200, 'headers' => [], 'body' => '{"messageId":"<test>"}'];
+};
+$r = v6_test_brevo($brevoCfg, $brevoHttp);
+ok(shape($r, 'brevo') && $r['ok'], 'brevo account lookup pass (no send)');
+ok(count($brevoCalls) === 1 && $brevoCalls[0][0] === 'GET'
+   && $brevoCalls[0][1] === 'https://api.brevo.com/v3/account'
+   && ($brevoCalls[0][2]['api-key'] ?? '') === 'xkeysib-test-secret-key', 'brevo lookup uses api-key header');
+ok(noSecrets($r, ['xkeysib-test-secret-key']), 'brevo masks api key');
+$brevoCalls = [];
+$r = v6_test_brevo($brevoCfg, $brevoHttp, 'admin@example.com', true);
+$sentPayload = json_decode((string)($brevoCalls[1][3]['body'] ?? ''), true);
+ok($r['ok'] && count($brevoCalls) === 2 && $brevoCalls[1][0] === 'POST'
+   && $brevoCalls[1][1] === 'https://api.brevo.com/v3/smtp/email'
+   && ($sentPayload['sender']['email'] ?? '') === 'sign@example.com'
+   && ($sentPayload['to'][0]['email'] ?? '') === 'admin@example.com', 'brevo sends only with recipient+explicit flag');
+$brevoCalls = [];
+$r = v6_test_brevo($brevoCfg, $brevoHttp, 'admin@example.com', false);
+ok($r['ok'] && count($brevoCalls) === 1, 'brevo recipient without flag does not send');
+$r = v6_test_brevo($brevoCfg, static fn() => ['status' => 401, 'headers' => [],
+    'body' => '{"code":"unauthorized","message":"bad key xkeysib-test-secret-key"}']);
+ok(!$r['ok'] && str_contains($r['diagnosis'], 'rejected the API key')
+   && noSecrets($r, ['xkeysib-test-secret-key']), 'brevo 401 diagnosis masks key');
+$r = v6_test_brevo([]);
+ok(!$r['ok'] && checkNamed($r, 'config')['ok'] === false, 'brevo unconfigured fails closed');
+$r = v6_service_tests_run('brevo', $brevoCfg, ['http' => $brevoHttp]);
+ok($r['ok'] === true, 'dispatcher routes brevo');
+
 /* ------------------------------------------------------------ S3/WebDAV */
 function objectStoreHttp(array &$log, int $putStatus = 200): callable
 {
@@ -276,7 +309,7 @@ ok(!$r['ok'], 'saml unconfigured fails closed');
 
 /* -------------------------------------------------------------- SMS/IDV */
 $smsCfg = ['sms_provider' => 'twilio', 'sms_api_base' => 'https://api.twilio.com',
-           'sms_account_sid' => 'AC_TEST_ACCOUNT',
+           'sms_account_sid' => 'ACTESTACCOUNT123',
            'sms_auth_token' => 'sms-secret-token', 'sms_from' => '+61400000000',
            'cron_key' => 'cron-secret-value'];
 $smsLog = [];
@@ -409,7 +442,7 @@ $html = v6_service_tests_admin_html([
                               'detail' => '<script>alert(1)</script> Authorization: Basic abcdef']],
                 'diagnosis' => 'Fix <b>db_pass</b>'],
 ]);
-foreach (['mysql', 'smtp', 's3', 'webdav', 'saml', 'sms', 'idv', 'ca_tsa'] as $svc) {
+foreach (['mysql', 'smtp', 'brevo', 's3', 'webdav', 'saml', 'sms', 'idv', 'ca_tsa'] as $svc) {
     ok(str_contains($html, 'action="index.php?page=service_tests&amp;service=' . $svc . '"'),
        "admin form for $svc");
 }
@@ -423,7 +456,7 @@ ok(!str_contains($html, '<script>alert(1)</script>')
    && str_contains($html, '&lt;script&gt;'), 'admin output escaped');
 ok(!str_contains($html, 'Basic abcdef'), 'admin scrubs credential fragments');
 ok(!preg_match('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]/u', $html), 'admin no emojis');
-ok(count(v6_service_test_definitions()) === 8, 'registry has 8 services');
+ok(count(v6_service_test_definitions()) === 9, 'registry has 9 services');
 $r = v6_service_tests_run('nope', []);
 ok($r['ok'] === false, 'dispatcher unknown service fails');
 $r = v6_service_tests_run('idv', $idvCfg);

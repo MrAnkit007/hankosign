@@ -14,57 +14,102 @@ if (in_array($page, ['landing','terms','privacy','electronic_signatures','access
         : 'the organisation that sent you the document';
     // Landing: who it is for, one action, the security objection answered
     // above the fold, honest limit stated plainly. No invented claims.
-    $landing = '<section class="sd-hero">' . seal_svg(56)
+    $landing = '<section class="sd-hero">' . brand_mark(56)
       . "<h1>Sign documents online with $org</h1>"
       . '<p class="sd-lede">For small teams who send agreements to sign and keep the sealed copy. Upload a PDF, place fields, send signing links. Signers need no account, and the documents stay on this organisation\'s own hosting.</p>'
-      . '<div class="sd-actions"><a class="btn" href="index.php?page=login">' . icon('pen') . 'Log in to send a document</a>'
-      . '<a class="btn btn-secondary" href="index.php?page=verify">' . icon('shield') . 'Verify a signed PDF</a></div>'
+      . '<div class="sd-actions"><a class="btn btn-secondary" href="index.php?page=verify">' . icon('shield') . 'Verify a signed PDF</a></div>'
       . (setting('allow_signup') === '1' ? '<p class="sd-hero-note">New here? <a href="index.php?page=signup">Create an account</a>.</p>' : '')
       . '<p class="sd-hero-note">Every step is recorded in a hash-chained audit trail with a certificate, so a signed copy can be checked later. This is a simple electronic signature for everyday agreements, not a qualified/PAdES trusted seal.</p>'
       . '</section>'
+      . workflow_cards(true)
       . '<div class="sd-points">'
       . '<div class="sd-point">' . icon('document') . '<h2>Send in minutes</h2><p>Upload a PDF, place signature, date and text fields, and email each signer their own link.</p></div>'
-      . '<div class="sd-point">' . icon('shield') . '<h2>Evidence kept</h2><p>The sealed signed copy, audit certificate and hash chain show who signed, when, and that the file has not changed since.</p></div>'
+      . '<div class="sd-point">' . icon('shield') . '<h2>Evidence kept</h2><p>The sealed signed copy, audit certificate and hash chain show who signed, when, and that the file has not changed since. Anyone can <a href="index.php?page=verify">verify a signed PDF by upload or hash</a>, no account needed.</p></div>'
       . '<div class="sd-point">' . icon('key') . '<h2>Your data, your server</h2><p>Documents and signer details are stored on this organisation\'s hosting, under its retention setting. Questions: ' . $support . '.</p></div>'
-      . '</div>';
+      . '</div><p class="sd-hero-note">New to sending or signing? Read the <a href="index.php?page=help">short help guides</a>.</p>';
+    $legalNav = '<nav class="sd-link-list" aria-label="Legal pages">'
+      . '<a href="index.php?page=terms">Terms of use</a>'
+      . '<a href="index.php?page=privacy">Privacy policy</a>'
+      . '<a href="index.php?page=electronic_signatures">About electronic signatures</a>'
+      . '<a href="index.php?page=accessibility">Accessibility</a>'
+      . '<a href="index.php?page=signer_privacy">Signer privacy</a>'
+      . '<a href="index.php?page=contact">Contact us</a></nav>';
     $pages = [
       'landing' => ['Sign documents online', $landing],
-      'terms' => ['Terms', "<h1>Terms of use</h1><p>This service is provided by $org for simple electronic signatures on everyday agreements. By using it you agree to use electronic records and signatures, keep your signing links private, and only sign documents you have read. It is not a qualified/PAdES trusted seal and is not legal advice. Questions: $support.</p>"],
-      'privacy' => ['Privacy', "<h1>Privacy policy</h1><p>$org stores the documents you send, signer names and emails, IP addresses, browser details, timestamps and signature images, to provide the signing service and its audit trail. Data is kept on this organisation's hosting and deleted under its retention setting. To request export or erasure of signer data, contact $support.</p>"],
-      'electronic_signatures' => ['Electronic signatures', "<h1>About electronic signatures here</h1><p>Signers consent to electronic records, prove access to their email link (and access code / one-time code when set), and sign with a typed or drawn signature. Every step is recorded in a hash-chained audit trail with a certificate. This records a simple electronic signature; documents needing advanced/qualified signatures, wills, court orders or protected health information should not be signed here. Ask a lawyer when it matters.</p>"],
-      'accessibility' => ['Accessibility', "<h1>Accessibility</h1><p>Pages work with keyboard navigation, screen readers and mobile browsers. Signing fields are labelled, and the document can be opened as a PDF. If you cannot use this service, contact $support for an alternative way to sign.</p>"],
-      'signer_privacy' => ['Signer privacy', "<h1>Signer privacy notice</h1><p>When you sign, $org records your name, email, IP address, browser, timestamps and signature to evidence the agreement. You may request an export or erasure of your signer data via $support; completed agreements may be retained where the law requires.</p>"],
+      'terms' => ['Terms', "<h1>Terms of use</h1>"
+        . "<p>$org runs this signing service. It is for simple agreements. By using it, you agree to sign with electronic records.</p>"
+        . "<h2>What you agree to</h2><ul><li>Keep your signing link private. Do not share it.</li>"
+        . "<li>Read the document before you sign it.</li>"
+        . "<li>Only sign for yourself, unless the law lets you sign for someone else.</li></ul>"
+        . "<h2>Limits</h2><p>This is a simple electronic signature. It is not a qualified seal. It is not legal advice. Ask a lawyer if the document matters a lot.</p>"
+        . "<h2>Help</h2><p>Questions? Email $support.</p>" . $legalNav],
+      'privacy' => ['Privacy', "<h1>Privacy policy</h1>"
+        . "<p>$org stores the documents you send and sign here.</p>"
+        . "<h2>What we store</h2><ul><li>Documents and signed copies.</li>"
+        . "<li>Names and email addresses.</li>"
+        . "<li>IP addresses, browser details and times.</li>"
+        . "<li>Signature images.</li></ul>"
+        . "<h2>Why</h2><p>We store this to run the signing service. We also keep an audit trail. It shows who signed, and when.</p>"
+        . "<h2>How long</h2><p>Data stays on our own hosting. We delete it when our retention setting says to.</p>"
+        . "<h2>Your choices</h2><p>You can ask for a copy of your signer data. You can also ask us to erase it. Email $support.</p>" . $legalNav],
+      'electronic_signatures' => ['Electronic signatures', "<h1>About electronic signatures here</h1>"
+        . "<h2>How signing works</h2><ol><li>You open your own signing link.</li>"
+        . "<li>You may need an access code, or a code we email you.</li>"
+        . "<li>You agree to sign with electronic records.</li>"
+        . "<li>You type or draw your signature.</li></ol>"
+        . "<h2>What it proves</h2><p>Each step is recorded. The record is hash-chained, so changes show up. You also get a certificate. It lists who signed, and when.</p>"
+        . "<h2>When not to use it</h2><p>Do not use this for wills or court orders. Do not use it if the law needs an advanced or qualified signature. Ask a lawyer when it matters.</p>"
+        . "<h2>Help</h2><p>Questions? Email $support.</p>" . $legalNav],
+      'accessibility' => ['Accessibility', "<h1>Accessibility</h1>"
+        . "<p>We want everyone to be able to sign.</p>"
+        . "<h2>Using this site</h2><ul><li>Pages work with a keyboard.</li>"
+        . "<li>Pages work with screen readers.</li>"
+        . "<li>Pages work on phones and tablets.</li>"
+        . "<li>Each signing field has a label.</li>"
+        . "<li>You can also open the document as a PDF.</li></ul>"
+        . "<h2>If you get stuck</h2><p>Email $support. We will find another way for you to sign.</p>" . $legalNav],
+      'signer_privacy' => ['Signer privacy', "<h1>Signer privacy notice</h1>"
+        . "<p>When you sign, $org records some details about you.</p>"
+        . "<h2>What we record</h2><ul><li>Your name and email address.</li>"
+        . "<li>Your IP address and browser.</li>"
+        . "<li>The times you viewed and signed.</li>"
+        . "<li>Your signature.</li></ul>"
+        . "<h2>Why</h2><p>This proves the agreement was signed. It also helps if there is a dispute later.</p>"
+        . "<h2>Your choices</h2><p>You can ask for a copy of your signer data. You can also ask us to erase it. Email $support. We may need to keep signed agreements where the law requires it.</p>" . $legalNav],
     ];
-    layout($pages[$page][0], $pages[$page][1]); exit;
+    layout($pages[$page][0], $page === 'landing' ? $pages[$page][1] : '<div class="sd-prose">' . $pages[$page][1] . '</div>'); exit;
 }
 if ($page === 'contact') {
     $done = '';
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
         $email = trim((string)($_POST['email'] ?? '')); $msg = trim((string)($_POST['message'] ?? ''));
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $msg === '' || strlen($msg) > 5000) $done = '<div class="err" role="alert">Enter your email and a message (up to 5000 characters).</div>';
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $msg === '' || strlen($msg) > 5000) $done = '<div class="err" role="alert">Add your email address and a short message, then try again.</div>';
         else {
             system_audit('contact_message', $email . ': ' . substr($msg, 0, 500), $email);
             $to = setting('support_email');
             $sent = $to && filter_var($to, FILTER_VALIDATE_EMAIL) && send_mail($to, 'Contact form: ' . org_name(), "From $email\n\n$msg");
-            $done = $sent ? '<div class="flash" role="status">Message sent. Thank you.</div>'
-                : '<div class="err" role="alert">Your message was recorded, but email delivery is not configured on this site. Please contact the organisation directly.</div>';
+            $done = $sent ? '<div class="flash" role="status">Message sent. Thank you. We will reply by email.</div>'
+                : '<div class="err" role="alert">Your message was saved, but email is not set up on this site yet. Please contact the organisation directly.</div>';
         }
     }
-    layout('Contact', '<h1>Contact ' . e(org_name()) . '</h1>' . $done
+    $supportEmail = setting('support_email');
+    layout('Contact', '<div class="sd-auth"><h1>Contact ' . e(org_name()) . '</h1>'
+      . ($supportEmail ? '<p class="sd-lede">Email us at <a href="mailto:' . e($supportEmail) . '">' . e($supportEmail) . '</a>, or send a message below.</p>' : '<p class="sd-lede">Send us a message below.</p>')
+      . '<div class="sd-auth-card">' . $done
       . '<form method="post">' . csrf_field() . '<label>Your email<input name="email" type="email" autocomplete="email" maxlength="255" required></label>'
-      . '<label>Message<textarea name="message" rows="5" maxlength="5000" required></textarea></label><button>Send message</button></form>');
+      . '<label>Message<textarea name="message" rows="5" maxlength="5000" required></textarea></label><button>Send message</button></form></div></div>');
     exit;
 }
 if ($page === 'download_token') {
     $token = (string)($_GET['token'] ?? '');
     $st = db()->prepare('SELECT dt.*, e.title, e.status, e.signed_name, e.cert_name FROM download_tokens dt JOIN envelopes e ON e.id=dt.envelope_id WHERE dt.token_hash=?');
     $st->execute([hash('sha256', $token)]); $dt = $st->fetch();
-    if (!$dt) { layout('Download', '<h1>Link not valid</h1>'); exit; }
+    if (!$dt) { signer_state('Link not valid','x-circle','This link does not work','<p>This download link is invalid or has been replaced. Ask the sender to email you a new one.</p>','warn'); }
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'renew') {
         csrf_check();
         $g=v5_guard_mutation('download_token','renew',['envelope_status'=>$dt['status'],'expires_at_epoch'=>strtotime($dt['expires_at'].' UTC'),'allow_php_legacy'=>true]);
-        if(!$g['ok']){ layout('Download','<h1>'.e($g['message']).'</h1>'); exit; }
+        if(!$g['ok']){ signer_state('Download','clock','This link cannot be renewed','<p>'.e($g['message']).'</p>','warn'); }
         db()->prepare('UPDATE download_tokens SET expires_at=?, renewals=renewals+1 WHERE id=?')
             ->execute([gmdate('Y-m-d H:i:s', time() + 14 * 86400), $dt['id']]);
         audit((int)$dt['envelope_id'], 'download_renewed', (string)($dt['email'] ?? ''));
@@ -78,11 +123,16 @@ if ($page === 'download_token') {
         header('Content-Type: application/pdf'); header('Content-Disposition: attachment; filename="' . $name . '"');
         readfile(storage_dir() . '/' . $name); exit;
     }
-    layout('Download', '<h1>Download: ' . e($dt['title']) . '</h1>'
-      . ($expired ? '<div class="err" role="alert">This download link has expired. Renew it below to get another 14 days.</div>' : '<p>Link expires ' . e($dt['expires_at']) . ' UTC (renewed ' . (int)$dt['renewals'] . ' time(s)).</p>'
-        . '<p><a href="index.php?page=download_token&amp;kind=signed&amp;token=' . e(urlencode($token)) . '">Download signed PDF</a> &middot; '
-        . '<a href="index.php?page=download_token&amp;kind=cert&amp;token=' . e(urlencode($token)) . '">Download audit certificate</a></p>')
-      . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="renew"><button>Renew link for 14 days</button></form>');
+    signer_state('Download your copy', $expired ? 'clock' : 'check-circle',
+      $expired ? 'This download link has expired' : 'Your completed copy',
+      '<p class="sd-state-doc">' . e($dt['title']) . '</p>'
+      . ($expired ? '<p>Renew the link below to get another 14 days to download your copy.</p>'
+        : '<p>Everyone has signed. Download your copy below and keep it somewhere safe. This link works until ' . e(human_date((string)$dt['expires_at'])) . '.'
+        . ((int)$dt['renewals'] > 0 ? ' (renewed ' . (int)$dt['renewals'] . ' time(s)).' : '') . '</p>'
+        . '<div class="sd-state-actions"><a class="btn" href="index.php?page=download_token&amp;kind=signed&amp;token=' . e(urlencode($token)) . '">' . icon('download') . 'Download signed PDF</a>'
+        . '<a class="btn btn-secondary" href="index.php?page=download_token&amp;kind=cert&amp;token=' . e(urlencode($token)) . '">Download audit certificate</a></div>')
+      . '<form method="post" class="sd-state-actions">' . csrf_field() . '<input type="hidden" name="action" value="renew"><button class="' . ($expired ? '' : 'btn-secondary') . '">Renew link for 14 days</button></form>',
+      $expired ? 'warn' : 'good');
     exit;
 }
 if ($page === 'signup') {
@@ -101,11 +151,11 @@ if ($page === 'signup') {
             } catch (Throwable $ex) { $err = 'Could not create account (email may already exist).'; }
         }
     }
-    layout('Sign up', '<h1>Create account</h1>' . ($err ? '<div class="err" role="alert">' . e($err) . '</div>' : '')
+    layout('Sign up', '<div class="sd-auth"><h1>Create account</h1><div class="sd-auth-card">' . ($err ? '<div class="err" role="alert">' . e($err) . '</div>' : '')
       . '<form method="post">' . csrf_field() . '<label>Name<input name="name" autocomplete="name" maxlength="255" value="' . e($_POST['name'] ?? '') . '"></label>'
       . '<label>Email<input name="email" type="email" autocomplete="email" maxlength="255" required value="' . e($_POST['email'] ?? '') . '"></label>'
-      . '<label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10"></label><button>Create account</button></form>'
-      . '<p>Already have an account? <a href="index.php?page=login">Log in</a></p>');
+      . '<label>Password<input name="password" type="password" autocomplete="new-password" required minlength="10"></label><p class="sd-hint">At least 10 characters.</p><button>Create account</button></form></div>'
+      . '<p class="sd-auth-alt">Already have an account? <a href="index.php?page=login">Log in</a></p></div>');
     exit;
 }
 if ($page === 'two_step') {
@@ -125,9 +175,9 @@ if ($page === 'two_step') {
         }
         $err = 'Wrong code. Try again.';
     }
-    layout('Two-step verification', '<h1>Two-step verification</h1><p>Enter the 6-digit code from your authenticator app.</p>'
-      . ($err ? '<div class="err">' . e($err) . '</div>' : '')
-      . '<form method="post">' . csrf_field() . '<label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button>Verify</button></form>');
+    layout('Two-step verification', '<div class="sd-auth"><h1>Two-step verification</h1><p class="sd-lede">Enter the 6-digit code from your authenticator app.</p><div class="sd-auth-card">'
+      . ($err ? '<div class="err" role="alert">' . e($err) . '</div>' : '')
+      . '<form method="post">' . csrf_field() . '<label>Code<input name="code" class="sd-code-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button>Verify</button></form></div></div>');
     exit;
 }
     $oidcCfg = static function (): ?array {
@@ -214,9 +264,12 @@ if ($page === 'provider_return') {
                 $st=db()->prepare('SELECT s.*, e.id env_id FROM signers s JOIN envelopes e ON e.id=s.envelope_id WHERE s.id=?');
                 $st->execute([$sid]); $signer=$st->fetch();
                 if ($signer && $signer['status']==='pending') {
-                    db()->prepare("UPDATE signers SET status='signed', signed_at=?, sig_type='provider', sig_text=? WHERE id=?")
-                      ->execute([now(),$signer['name'],$sid]);
+                    $pr=sm_signer_transition(db(),$sid,'signed',(string)$signer['email'],'',
+                        ['action'=>'provider_sign','audit_event'=>false,'check_group'=>true,
+                         'extra_set'=>['signed_at'=>now(),'sig_type'=>'provider','sig_text'=>$signer['name']]]);
+                    if (!$pr['ok']) { layout('Provider signing','<h1>Link not valid</h1><p>This signing link cannot be used now.</p>'); exit; }
                     audit((int)$signer['env_id'],'provider_signed',provider_audit_detail(is_array($sess['evidence'])?$sess['evidence']:[]));
+                    webhook_notify(get_envelope((int)$signer['env_id']),'envelope.signed');
                     maybe_complete((int)$signer['env_id']);
                 }
             }
@@ -267,20 +320,35 @@ if ($page === 'prepare' || $page === 'signers_edit' || $page === 'review') {
     if ($page === 'review') {
         $signers = get_signers($id);
         $st = db()->prepare('SELECT * FROM fields WHERE envelope_id=? ORDER BY id'); $st->execute([$id]); $fields = $st->fetchAll();
-        $body = '<h1>Review: ' . e($env['title']) . '</h1><p>Status <strong>' . e($env['status']) . '</strong> &middot; Document ' . e($env['original_name'])
+        $docCount = max(1, count(v5doc_list_documents(db(), $id)));
+        $problems = envelope_send_problems($signers, $fields, $docCount);
+        $body = '<h1>Review: ' . e($env['title']) . '</h1><p>' . status_badge((string)$env['status']) . ' Document ' . e($env['original_name'])
+          . ($docCount > 1 ? ' (+' . ($docCount - 1) . ' more)' : '')
           . ' &middot; Deadline ' . (int)$env['deadline_days'] . ' days &middot; Reminders every ' . (int)$env['reminder_days'] . ' days'
-          . ($env['require_otp'] ? ' &middot; One-time code required' : '') . '</p><h2>Signers</h2>'
+          . ($env['require_otp'] ? ' &middot; One-time code required' : '') . '</p>'
+          . '<h2>Before you send</h2><ul class="sd-checklist">'
+          . ($problems['errors']
+              ? implode('', array_map(fn($m) => '<li class="is-bad">' . icon('alert') . '<span>' . e($m) . '</span></li>', $problems['errors']))
+              : '<li class="is-ok">' . icon('check') . '<span>Every signer has a signature field and every field points at a document in this envelope.</span></li>')
+          . implode('', array_map(fn($m) => '<li class="is-warn">' . icon('alert') . '<span>' . e($m) . '</span></li>', $problems['warnings']))
+          . '<li class="' . (trim((string)($env['email_message'] ?? '')) !== '' ? 'is-ok' : 'is-warn') . '">'
+          . (trim((string)($env['email_message'] ?? '')) !== '' ? icon('check') : icon('mail'))
+          . '<span>Invitation email subject: <strong>' . e(trim((string)($env['email_subject'] ?? '')) ?: ('Please sign: ' . $env['title'])) . '</strong>'
+          . (trim((string)($env['email_message'] ?? '')) !== '' ? '<br>Your message: ' . nl2br(e($env['email_message'])) : '<br>No personal message. A short note helps signers act quickly.') . '</span></li>'
+          . '</ul><h2>Signers</h2>'
           . ($signers ? '<div class="sd-table-wrap"><table><tr><th scope="col">Group</th><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Kind</th><th scope="col">Status</th></tr>' : '<p class="muted">No signers yet.</p>');
-        foreach ($signers as $s) $body .= '<tr><td>' . (int)$s['ord'] . '</td><td>' . e($s['name']) . '</td><td>' . e($s['email']) . '</td><td>' . e($s['role_label'] ?? '') . '</td><td>' . e($s['kind'] ?? 'signer') . '</td><td><span class="badge badge-' . e($s['status']) . '">' . e($s['status']) . '</span></td></tr>';
+        foreach ($signers as $s) $body .= '<tr><td class="sd-cell-title" data-label="Name">' . e($s['name']) . '</td><td data-label="Email">' . e($s['email']) . '</td><td data-label="Role">' . e($s['role_label'] ?? '') . '</td><td data-label="Signing order">Group ' . (int)$s['ord'] . '</td><td data-label="Kind">' . e(ucfirst((string)($s['kind'] ?? 'signer'))) . '</td><td data-label="Status">' . status_badge((string)$s['status']) . '</td></tr>';
         $body .= ($signers ? '</table></div>' : '') . '<h2>Fields (' . count($fields) . ')</h2>'
-          . ($fields ? '<div class="sd-table-wrap"><table><tr><th scope="col">Signer</th><th scope="col">Type</th><th scope="col">Label</th><th scope="col">Page</th><th scope="col">Position</th><th scope="col">Required</th></tr>' : '<p class="muted">No fields placed yet.</p>');
+          . ($fields ? '<div class="sd-table-wrap"><table><tr><th scope="col">Signer</th><th scope="col">Type</th><th scope="col">Label</th><th scope="col">Document</th><th scope="col">Page</th><th scope="col">Position</th><th scope="col">Required</th></tr>' : '<p class="muted">No fields placed yet.</p>');
         $names = []; foreach ($signers as $s) $names[$s['id']] = $s['name'];
-        foreach ($fields as $f) $body .= '<tr><td>' . e($names[$f['signer_id']] ?? '') . '</td><td>' . e($f['type']) . '</td><td>' . e($f['label']) . '</td><td>' . (int)$f['page'] . '</td><td>' . e($f['x']) . '%, ' . e($f['y']) . '%</td><td>' . (!empty($f['required']) ? 'yes' : 'no') . '</td></tr>';
-        $body .= ($fields ? '</table></div>' : '') . '<p><a href="index.php?page=envelope&id=' . $id . '">Back to envelope</a>'
-          . ($env['status'] === 'draft' ? ' &middot; <a href="index.php?page=prepare&id=' . $id . '">Prepare fields</a> &middot; <a href="index.php?page=signers_edit&id=' . $id . '">Edit signers</a>' : '') . '</p>';
+        foreach ($fields as $f) $body .= '<tr><td class="sd-cell-title" data-label="Field">' . e($f['label']) . '</td><td data-label="Who fills it">' . e($names[$f['signer_id']] ?? '') . '</td><td data-label="Type">' . e(ucfirst((string)$f['type'])) . '</td><td data-label="Where">Document ' . ((int)($f['doc_index'] ?? 0) + 1) . ', page ' . (int)$f['page'] . '</td><td data-label="Required">' . (!empty($f['required']) ? 'Yes' : 'No') . '</td></tr>';
+        $body .= ($fields ? '</table></div>' : '');
+        $body .= '<nav class="sd-link-list" aria-label="Review tools"><a href="index.php?page=envelope&id=' . $id . '">' . icon('arrow-left') . 'Back to envelope</a>'
+          . ($env['status'] === 'draft' ? '<a href="index.php?page=prepare&id=' . $id . '">' . icon('pen') . 'Place fields</a><a href="index.php?page=signers_edit&id=' . $id . '">' . icon('users') . 'Edit signers</a>' : '') . '</nav>';
         if ($env['status'] === 'draft') {
-            if (!$signers || !$fields) $body .= '<div class="err" role="alert">Add at least one signer and place at least one field before sending.</div>';
-            else $body .= '<form method="post" action="index.php?page=envelope&id=' . $id . '">' . csrf_field() . '<input type="hidden" name="action" value="send_draft"><button>Send envelope</button></form>';
+            if ($problems['errors']) $body .= '<div class="err" role="alert">Fix the items marked above before sending.</div>'
+                . '<div class="sd-actions sd-sticky-actions"><button disabled aria-disabled="true">Fix the problems above to send</button></div>';
+            else $body .= '<form method="post" action="index.php?page=envelope&id=' . $id . '">' . csrf_field() . '<input type="hidden" name="action" value="send_draft"><div class="sd-actions sd-sticky-actions"><button>' . icon('mail') . 'Send to signers</button></div></form>';
         }
         layout('Review', $body); exit;
     }
@@ -291,7 +359,8 @@ if ($page === 'prepare' || $page === 'signers_edit' || $page === 'review') {
         $err = '';
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             csrf_check();
-            $signers = parse_signers((string)($_POST['signers'] ?? ''));
+            $signers = parse_signers_json(input_string($_POST['signers_json'] ?? ''))
+                ?? parse_signers(input_string($_POST['signers'] ?? ''));
             if (!$signers) $err = 'Add at least one signer.';
             else {
                 $seen = [];
@@ -306,35 +375,80 @@ if ($page === 'prepare' || $page === 'signers_edit' || $page === 'review') {
                 }
             }
             if (!$err) {
+                // Phase 3 fix: preserve placed fields. Remap each old signer
+                // to the new row with the same email, else the same position;
+                // fields whose signer was removed entirely are dropped and
+                // counted in the flash/audit instead of silently clearing all.
+                $oldSigners = get_signers($id);
+                $stF = db()->prepare('SELECT * FROM fields WHERE envelope_id=? ORDER BY id'); $stF->execute([$id]);
+                $oldFields = $stF->fetchAll();
                 db()->beginTransaction();
-                db()->prepare('DELETE FROM fields WHERE envelope_id=?')->execute([$id]);
-                db()->prepare('DELETE FROM signers WHERE envelope_id=?')->execute([$id]);
-                $ids = [];
-                foreach ($signers as $i => $sg) {
-                    db()->prepare('INSERT INTO signers (envelope_id,name,email,ord,role_label,access_code_hash,kind) VALUES (?,?,?,?,?,?,?)')
-                        ->execute([$id, $sg['name'], $sg['email'], max(1, (int)$sg['group']), $sg['role'] ?? null,
-                          !empty($sg['access_code']) ? hash('sha256', (string)$sg['access_code']) : null,
-                          in_array($sg['kind'] ?? 'signer', ['signer','approver'], true) ? $sg['kind'] : 'signer']);
-                    $ids[] = (int)db()->lastInsertId();
+                try {
+                    db()->prepare('DELETE FROM fields WHERE envelope_id=?')->execute([$id]);
+                    db()->prepare('DELETE FROM signers WHERE envelope_id=?')->execute([$id]);
+                    $ids = []; $newByEmail = [];
+                    foreach ($signers as $i => $sg) {
+                        $oldMatch = null;
+                        foreach ($oldSigners as $os) if (strtolower($os['email']) === strtolower($sg['email'])) $oldMatch = $os;
+                        $codeHash = !empty($sg['access_code']) ? hash('sha256', (string)$sg['access_code'])
+                            : ($oldMatch['access_code_hash'] ?? null);
+                        db()->prepare('INSERT INTO signers (envelope_id,name,email,ord,role_label,access_code_hash,kind) VALUES (?,?,?,?,?,?,?)')
+                            ->execute([$id, $sg['name'], $sg['email'], max(1, (int)$sg['group']), $sg['role'] ?? null,
+                              $codeHash,
+                              in_array($sg['kind'] ?? 'signer', ['signer','approver'], true) ? $sg['kind'] : 'signer']);
+                        $ids[] = (int)db()->lastInsertId();
+                        $newByEmail[strtolower($sg['email'])] = (int)db()->lastInsertId();
+                    }
+                    $oldIndex = []; foreach ($oldSigners as $i => $os) $oldIndex[(int)$os['id']] = $i;
+                    $kept = 0; $dropped = 0;
+                    foreach ($oldFields as $f) {
+                        $oi = $oldIndex[(int)$f['signer_id']] ?? null;
+                        $target = null;
+                        if ($oi !== null && isset($oldSigners[$oi])) $target = $newByEmail[strtolower($oldSigners[$oi]['email'])] ?? null;
+                        if ($target === null && $oi !== null && isset($ids[$oi])) $target = $ids[$oi];
+                        if ($target === null) { $dropped++; continue; }
+                        db()->prepare('INSERT INTO fields (envelope_id,signer_id,type,label,page,x,y,required,options,doc_index,w,h,default_value,value,formula,conditional,font_size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+                            ->execute([$id, $target, $f['type'], $f['label'], (int)$f['page'], (float)$f['x'], (float)$f['y'],
+                              !empty($f['required']) ? 1 : 0, $f['options'] ?? null, (int)($f['doc_index'] ?? 0),
+                              $f['w'] ?? null, $f['h'] ?? null, $f['default_value'] ?? null, $f['value'] ?? null,
+                              $f['formula'] ?? null, $f['conditional'] ?? null, field_font_size($f['font_size'] ?? null)]);
+                        $kept++;
+                    }
+                    db()->commit();
+                } catch (Throwable $ex) {
+                    if (db()->inTransaction()) db()->rollBack();
+                    throw $ex;
                 }
-                db()->commit();
-                audit($id, 'signers_edited', count($ids) . ' signer(s)');
-                flash('Signers saved. Fields were cleared, place them again in Prepare.');
+                audit($id, 'signers_edited', count($ids) . ' signer(s); fields kept ' . $kept . ', dropped ' . $dropped);
+                flash('Signers saved. ' . $kept . ' placed field(s) kept' . ($dropped ? '; ' . $dropped . ' field(s) for removed signers were dropped' : '') . '.');
                 header('Location: index.php?page=prepare&id=' . $id); exit;
             }
         }
+        $currentSigners = get_signers($id);
         $lines = '';
-        foreach (get_signers($id) as $s) $lines .= (int)$s['ord'] . ' | ' . $s['name'] . ' | ' . $s['email'] . ' | ' . ($s['role_label'] ?? '') . ' | | ' . ($s['kind'] ?? 'signer') . "\n";
+        foreach ($currentSigners as $s) $lines .= (int)$s['ord'] . ' | ' . $s['name'] . ' | ' . $s['email'] . ' | ' . ($s['role_label'] ?? '') . ' | | ' . ($s['kind'] ?? 'signer') . "\n";
+        $initialRows = array_map(fn($s) => ['group'=>(int)$s['ord'],'name'=>$s['name'],'email'=>$s['email'],
+            'role'=>(string)($s['role_label'] ?? ''),'access_code'=>'','kind'=>(string)($s['kind'] ?? 'signer')], $currentSigners);
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && $err) {
+            $postedRows = parse_signers_json(input_string($_POST['signers_json'] ?? ''));
+            if ($postedRows) $initialRows = array_map(fn($r) => ['group'=>(int)$r['group'],'name'=>$r['name'],'email'=>$r['email'],
+                'role'=>(string)($r['role'] ?? ''),'access_code'=>(string)($r['access_code'] ?? ''),'kind'=>(string)($r['kind'] ?? 'signer')], $postedRows);
+            $lines = input_string($_POST['signers'] ?? $lines);
+        }
         layout('Edit signers', '<h1>Edit signers: ' . e($env['title']) . '</h1>' . ($err ? '<div class="err" role="alert">' . e($err) . '</div>' : '')
-          . '<p class="muted">Saving clears placed fields (place them again in Prepare) and any access codes left blank below.</p>'
-          . '<form method="post">' . csrf_field() . '<label>One per line: group | Name | email | role | access code | kind (signer/approver)<textarea name="signers" rows="5" required>' . e($lines) . '</textarea></label>'
-          . '<button class="btn-secondary">Save signers</button></form>'); exit;
+          . '<p class="muted">Fields you placed stay where they are. They move to the signer with the same email. Leave an access code blank to keep the current one.</p>'
+          . '<form method="post">' . csrf_field()
+          . '<div id="recipient-rows" data-initial="' . e(json_encode($initialRows)) . '"></div>'
+          . '<input type="hidden" name="signers_json" id="signers-json" value="">'
+          . '<noscript><label>One per line: group | Name | email | role | access code | kind (signer/approver)<textarea name="signers" rows="5" required>' . e($lines) . '</textarea></label></noscript>'
+          . '<div class="sd-actions sd-sticky-actions"><button>Save signers</button></div></form>'
+          . '<script src="'.asset_url('assets/recipients.js').'" defer></script>'); exit;
     }
     // prepare: multi-page preview, click to place, drag markers, save fields
     $err = '';
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $fields = parse_fields((string)($_POST['fields'] ?? ''));
+        $fields = parse_fields(input_string($_POST['fields'] ?? ''));
         $signers = get_signers($id);
         if (!$signers) $err = 'Add signers first (Edit signers), then place fields.';
         elseif (!$fields) $err = 'Place at least one field.';
@@ -343,14 +457,19 @@ if ($page === 'prepare' || $page === 'signers_edit' || $page === 'review') {
             if (!in_array($f['type'], FIELD_TYPES, true)) { $err = 'Unknown field type: ' . $f['type'] . '. Use one of: ' . implode(', ', FIELD_TYPES) . '.'; break; }
             if (trim((string)$f['label']) === '') { $err = 'Every field needs a label.'; break; }
             if ((int)$f['page'] < 1 || (int)$f['page'] > 500) { $err = 'Field page must be between 1 and 500.'; break; }
+            $docCount = max(1, count(v5doc_list_documents(db(), $id)));
+            if ((int)($f['doc_index'] ?? 0) < 0 || (int)($f['doc_index'] ?? 0) >= $docCount) { $err = 'Field "' . $f['label'] . '" points at document ' . ((int)($f['doc_index'] ?? 0) + 1) . ', but this envelope has ' . $docCount . ' document(s).'; break; }
         }
         if (!$err) {
             db()->beginTransaction();
             db()->prepare('DELETE FROM fields WHERE envelope_id=?')->execute([$id]);
             foreach ($fields as $f) {
-                db()->prepare('INSERT INTO fields (envelope_id,signer_id,type,label,page,x,y,required,options) VALUES (?,?,?,?,?,?,?,?,?)')
+                [$fw,$fh]=field_size($f);
+                db()->prepare('INSERT INTO fields (envelope_id,signer_id,type,label,page,x,y,required,options,doc_index,w,h,default_value,formula,conditional,font_size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
                     ->execute([$id, $signers[(int)$f['signer'] - 1]['id'], $f['type'], substr(trim((string)$f['label']), 0, 255), (int)$f['page'],
-                      max(0, min(95, (float)$f['x'])), max(0, min(95, (float)$f['y'])), !empty($f['required']) ? 1 : 0, $f['options'] ?? null]);
+                      max(0, min(98, (float)$f['x'])), max(0, min(98, (float)$f['y'])), !empty($f['required']) ? 1 : 0, $f['options'] ?? null,
+                      max(0, (int)($f['doc_index'] ?? 0)), $fw, $fh, $f['default'] ?? null,
+                      $f['formula'] ?? null, $f['conditional'] ?? null, field_font_size($f['font_size'] ?? null)]);
             }
             db()->commit();
             audit($id, 'fields_edited', count($fields) . ' field(s)');
@@ -360,31 +479,53 @@ if ($page === 'prepare' || $page === 'signers_edit' || $page === 'review') {
     }
     $signers = get_signers($id); $index = []; foreach ($signers as $i => $s) $index[$s['id']] = $i + 1;
     $st = db()->prepare('SELECT * FROM fields WHERE envelope_id=? ORDER BY id'); $st->execute([$id]);
-    $lines = '';
-    foreach ($st->fetchAll() as $f) $lines .= ($index[$f['signer_id']] ?? 1) . '; ' . $f['type'] . '; ' . $f['label'] . '; ' . (int)$f['page'] . '; ' . $f['x'] . '; ' . $f['y'] . '; ' . (!empty($f['required']) ? '1' : '0') . '; ' . ($f['options'] ?? '') . "\n";
-    $signerOpts = ''; foreach ($signers as $i => $s) $signerOpts .= '<option value="' . ($i + 1) . '">' . e($s['name']) . ' (group ' . (int)$s['ord'] . ')</option>';
-    layout('Prepare', '<h1>Prepare: ' . e($env['title']) . '</h1>' . ($err ? '<div class="err">' . e($err) . '</div>' : '')
-      . '<p>Choose signer and field type, pick a page, then click the document to place the field. Drag a marker to move it, double-click a marker to remove it.</p>'
-      . '<label>Signer<select id="psigner">' . $signerOpts . '</select></label>'
-      . '<label>Field type<select id="ptype"><option>signature</option><option>initials</option><option>date</option><option>name</option><option>text</option><option>number</option><option>checkbox</option><option>dropdown</option><option>radio</option></select></label>'
-      . '<label>Page <input type="number" id="ppage" value="1" min="1" max="500" style="width:6rem"></label>'
-      . '<p><button type="button" class="secondary" id="prevpage">Previous page</button> <button type="button" class="secondary" id="nextpage">Next page</button></p>'
-      . '<div class="preview" id="preview"><embed id="embed" title="Document preview" type="application/pdf" src="index.php?page=download&id=' . $id . '&amp;kind=original#page=1"><div class="overlay" id="overlay" aria-label="Click to place a field on this page"></div></div>'
-      . '<form method="post">' . csrf_field() . '<label>Fields (signer#; type; label; page; x%; y%; required; options)<textarea name="fields" id="fields" rows="7">' . e($lines) . '</textarea></label>'
-      . '<button>Save fields and review</button></form>'
-      . '<script>const embed=document.getElementById("embed"),page=document.getElementById("ppage"),fields=document.getElementById("fields"),overlay=document.getElementById("overlay");'
-      . 'function showPage(){page.value=Math.max(1,Math.min(500,+page.value||1));embed.src="index.php?page=download&id=' . $id . '&kind=original#page="+page.value;renderMarkers();}'
-      . 'document.getElementById("prevpage").onclick=()=>{page.value=Math.max(1,+page.value-1);showPage()};'
-      . 'document.getElementById("nextpage").onclick=()=>{page.value=+page.value+1;showPage()};page.onchange=showPage;'
-      . 'function renderMarkers(){overlay.innerHTML="";fields.value.split("\\n").forEach((ln,i)=>{const p=ln.split(";").map(s=>s.trim());if(p.length<6||+p[3]!==+page.value)return;'
-      . 'const m=document.createElement("div");m.className="sd-marker signer-"+((+p[0]-1)%4+1);m.textContent=p[2]||p[1];m.title="Drag to move, double-click to remove";m.style.left=Math.max(0,Math.min(95,+p[4]||0))+"%";m.style.top=Math.max(0,Math.min(95,+p[5]||0))+"%";'
-      . 'm.ondblclick=()=>{const lines=fields.value.split("\n");lines.splice(i,1);fields.value=lines.join("\n");renderMarkers()};'
-      . 'm.onpointerdown=e=>{e.preventDefault();const move=ev=>{const r=overlay.getBoundingClientRect();const x=Math.max(0,Math.min(95,Math.round((ev.clientX-r.left)/r.width*100))),y=Math.max(0,Math.min(95,Math.round((ev.clientY-r.top)/r.height*100)));'
-      . 'const lines=fields.value.split("\\n");const q=lines[i].split(";").map(s=>s.trim());q[4]=x;q[5]=y;lines[i]=q.join("; ");fields.value=lines.join("\\n");m.style.left=x+"%";m.style.top=y+"%"};'
-      . 'addEventListener("pointermove",move);addEventListener("pointerup",()=>removeEventListener("pointermove",move),{once:true})};overlay.appendChild(m)});}'
-      . 'overlay.onclick=e=>{if(e.target!==overlay)return;const r=overlay.getBoundingClientRect();const x=Math.max(0,Math.min(95,Math.round((e.clientX-r.left)/r.width*100))),y=Math.max(0,Math.min(95,Math.round((e.clientY-r.top)/r.height*100)));'
-      . 'const t=document.getElementById("ptype").value;fields.value+=document.getElementById("psigner").value+"; "+t+"; "+t+"; "+page.value+"; "+x+"; "+y+"; 1;\\n";renderMarkers();};'
-      . 'fields.oninput=renderMarkers;renderMarkers();</script>');
+    $fieldRows = $st->fetchAll();
+    $docsList = v5doc_list_documents(db(), $id);
+    if (!$docsList) $docsList = [['doc_index'=>0,'original_name'=>$env['original_name'],'stored_name'=>$env['stored_name'],'page_count'=>0]];
+    $docCount = max(1, count($docsList));
+    $lines = format_field_lines(array_map(fn($f) => ['signer'=>$index[$f['signer_id']] ?? 1,'type'=>$f['type'],
+        'label'=>$f['label'],'page'=>(int)$f['page'],'x'=>(float)$f['x'],'y'=>(float)$f['y'],
+        'w'=>field_size($f)[0],'h'=>field_size($f)[1],'required'=>!empty($f['required']),
+        'options'=>$f['options'] ?? '','doc_index'=>(int)($f['doc_index'] ?? 0),
+        'default'=>$f['default_value'] ?? '','formula'=>$f['formula'] ?? '',
+        'conditional'=>$f['conditional'] ?? '','font_size'=>field_font_size($f['font_size'] ?? null)], $fieldRows));
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && $err) $lines = input_string($_POST['fields'] ?? '');
+    $legend = '';
+    foreach ($signers as $i => $s) {
+        $parts = preg_split('/\s+/', trim($s['name'])); $ini = '';
+        foreach ($parts as $pt) if ($pt !== '') $ini .= strtoupper(mb_substr($pt, 0, 1, 'UTF-8'));
+        $legend .= '<span class="sd-signer-chip"><span class="sd-avatar signer-' . (($i % 8) + 1) . '">' . e(mb_substr($ini, 0, 2, 'UTF-8')) . '</span>' . e($s['name']) . '</span>';
+    }
+    $editorConfig = ['mode'=>'prepare',
+        'signers'=>array_map(fn($s) => ['name'=>$s['name'],'kind'=>(string)($s['kind'] ?? 'signer')], $signers),
+        'fields'=>array_map(fn($f) => ['signer'=>$index[$f['signer_id']] ?? 1,'type'=>$f['type'],'label'=>$f['label'],
+            'page'=>(int)$f['page'],'x'=>(float)$f['x'],'y'=>(float)$f['y'],
+            'w'=>field_size($f)[0],'h'=>field_size($f)[1],'required'=>!empty($f['required']),
+            'options'=>(string)($f['options'] ?? ''),'doc'=>(int)($f['doc_index'] ?? 0),
+            'def'=>(string)($f['default_value'] ?? ''),'formula'=>(string)($f['formula'] ?? ''),
+            'conditional'=>(string)($f['conditional'] ?? ''),'font_size'=>field_font_size($f['font_size'] ?? null)], $fieldRows),
+        'docs'=>array_map(fn($d) => ['name'=>(string)$d['original_name'],
+            'url'=>'index.php?page=prepare_doc&id=' . $id . '&doc=' . (int)$d['doc_index']], $docsList),
+        'saveUrl'=>'index.php?page=prepare_save&id=' . $id,
+        'csrf'=>csrf_token(),'textareaId'=>'fields'];
+    layout('Prepare', '<h1>Prepare: ' . e($env['title']) . '</h1>' . ($err ? '<div class="err" role="alert">' . e($err) . '</div>' : '')
+      . '<p>Choose who the field is for. Then tap a field type and tap the document to place it, or drag it on. Drag a field to move it. Tap a field to nudge it into place. Changes save on their own.</p>'
+      . '<p class="sd-editor-note">Placing many fields is easier on a larger screen, like a tablet or computer. On a phone you can still view fields, tap one, and nudge it. Your draft is saved, so you can finish on a bigger screen later.</p>'
+      . '<nav class="sd-link-list" aria-label="Prepare tools"><a href="index.php?page=detect_fields&amp;id=' . $id . '">' . icon('search') . 'Suggest fields from document text</a>'
+      . '<a href="index.php?page=help&amp;topic=place-fields">' . icon('help') . 'Guide: place fields</a></nav>'
+      . ($legend ? '<div class="sd-signer-legend" aria-label="Signer colours">' . $legend . '</div>' : '')
+      . ($docCount > 1 ? '<p class="muted">This envelope has ' . $docCount . ' documents. Use the Document selector in the editor to place fields on each one; fields remember which document they belong to.</p>' : '')
+      . '<div id="field-editor" hidden></div>'
+      . '<div id="editor-fallback"><p class="muted">Loading the field editor. If it does not appear, use Advanced: field lines below - the document preview here is document 1.</p>'
+      . '<div class="preview" id="preview"><embed id="embed" title="Document preview" type="application/pdf" src="index.php?page=download&id=' . $id . '&amp;kind=original#page=1"></div></div>'
+      . '<form method="post">' . csrf_field()
+      . '<details class="sd-advanced"><summary>Advanced: field lines</summary>'
+      . '<label>Fields (signer#; type; label; page; x%; y%; required; options; doc#; width%; height%; default; formula; conditional; font size pt)<textarea name="fields" id="fields" rows="7">' . e($lines) . '</textarea></label></details>'
+      . '<div class="sd-actions sd-sticky-actions"><button>Save fields and review</button></div></form>'
+      . '<script>window.HANKO_EDITOR=' . json_encode($editorConfig, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>'
+      . '<script src="'.asset_url('assets/pdfjs/pdf.min.js').'" defer></script>'
+      . '<script src="'.asset_url('assets/formdetect.js').'" defer></script>'
+      . '<script src="'.asset_url('assets/editor.js').'" defer></script>');
     exit;
 }
 if ($page === 'teams') {
@@ -428,7 +569,7 @@ if ($page === 'teams') {
         $body .= '</select></label><button class="btn-secondary">Add to team</button></form>'
           . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="delete_team"><input type="hidden" name="team_id" value="' . (int)$t['id'] . '"><button class="danger">Delete team</button></form>';
     }
-    $body .= '<h2>New team</h2><form method="post">' . csrf_field() . '<input type="hidden" name="action" value="create_team"><label>Team name<input name="name" maxlength="255" required></label><button>Create team</button></form>';
+    $body .= '<h2>New team</h2><form method="post" class="sd-form">' . csrf_field() . '<input type="hidden" name="action" value="create_team"><label>Team name<input name="name" maxlength="255" required></label><button>Create team</button></form>';
     layout('Teams', $body); exit;
 }
 if ($page === 'webhooks') {
@@ -466,7 +607,7 @@ if ($page === 'webhooks') {
         header('Location: index.php?page=webhooks'); exit;
     }
     $rows = db()->query('SELECT * FROM webhook_deliveries ORDER BY id DESC LIMIT 50')->fetchAll();
-    $body = '<h1>Webhooks</h1><form method="post">' . csrf_field() . '<input type="hidden" name="action" value="save_endpoint">'
+    $body = '<h1>Webhooks</h1><form method="post" class="sd-form">' . csrf_field() . '<input type="hidden" name="action" value="save_endpoint">'
       . '<label>Endpoint URL<input name="webhook_url" type="url" inputmode="url" value="' . e(setting('webhook_url')) . '" placeholder="https://example.com/hook"></label>'
       . '<p class="sd-hint">Use https in production. Blank turns webhooks off.</p>'
       . '<label>Secret (blank keeps current)<input name="webhook_secret" type="password" autocomplete="off"></label><button>Save endpoint</button></form>'
@@ -508,7 +649,7 @@ if ($page === 'signer_data') {
         fclose($out); exit;
     }
     $body = '<h1>Signer data</h1><p>Export or erase everything held about a signer email address.</p>'
-      . '<form method="get"><input type="hidden" name="page" value="signer_data"><label>Signer email<input name="email" type="email" value="' . e($email) . '" required></label><button class="btn-secondary">Look up</button></form>';
+      . '<form method="get" class="sd-form"><input type="hidden" name="page" value="signer_data"><label>Signer email<input name="email" type="email" value="' . e($email) . '" required></label><button class="btn-secondary">Look up</button></form>';
     if ($email !== '') {
         $st = db()->prepare('SELECT s.*, e.title FROM signers s JOIN envelopes e ON e.id=s.envelope_id WHERE lower(s.email)=lower(?)');
         $st->execute([$email]); $rows = $st->fetchAll();
@@ -581,23 +722,44 @@ if ($page === 'profile') {
                 flash('Profile saved.');
             }
         } elseif ($action === 'saved_signature') {
-            $text = trim((string)($_POST['saved_sig_text'] ?? '')); $file = null;
-            $png = (string)($_POST['sig_png'] ?? '');
-            if (strpos($png, 'data:image/png;base64,') === 0) {
-                $raw = base64_decode(substr($png, 22), true);
-                if ($raw !== false && strlen($raw) > 100 && strlen($raw) <= 524288 && substr($raw, 0, 8) === "\x89PNG\r\n\x1a\n") {
+            $text = trim(input_string($_POST['saved_sig_text'] ?? '')); $file = null;
+            $style = sig_style_valid(isset($_POST['saved_sig_style']) ? input_string($_POST['saved_sig_style']) : null);
+            $raw = null;
+            $uploadError = (int)($_FILES['saved_sig_upload']['error'] ?? UPLOAD_ERR_NO_FILE);
+            if ($uploadError !== UPLOAD_ERR_NO_FILE) {
+                if ($uploadError !== UPLOAD_ERR_OK || empty($_FILES['saved_sig_upload']['tmp_name'])
+                    || !is_uploaded_file($_FILES['saved_sig_upload']['tmp_name'])) {
+                    $err = in_array($uploadError, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+                        ? 'That signature image is too large (2 MB max).'
+                        : 'That signature image could not be uploaded. Try again.';
+                } elseif ((int)($_FILES['saved_sig_upload']['size'] ?? 0) >= 2000000) $err = 'That signature image is too large (2 MB max).';
+                else $raw = (string)file_get_contents($_FILES['saved_sig_upload']['tmp_name']);
+            } else {
+                $png = input_string($_POST['sig_png'] ?? '');
+                if (strpos($png, 'data:image/') === 0) {
+                    $comma = strpos($png, ',');
+                    $decoded = $comma === false ? false : base64_decode(substr($png, $comma + 1), true);
+                    if ($decoded === false) $err = 'That drawn signature could not be read, so it was not saved.';
+                    else $raw = $decoded;
+                }
+            }
+            if (!$err && $raw !== null) {
+                [$normalised, $imgErr] = sig_image_normalise($raw);
+                if ($normalised === null) $err = $imgErr;
+                else {
                     $file = 'saved-sig-' . (int)$u['id'] . '-' . bin2hex(random_bytes(6)) . '.png';
-                    file_put_contents(storage_dir() . '/' . $file, $raw);
-                    if (!empty($u['saved_sig_file'])) @unlink(storage_dir() . '/' . basename((string)$u['saved_sig_file']));
-                } else $err = 'Drawn signature was not a valid PNG under 512 KB, so it was not saved.';
+                    if (file_put_contents(storage_dir() . '/' . $file, $normalised) === false) { $err = 'Your signature could not be saved. Please try again.'; $file = null; }
+                    elseif (!empty($u['saved_sig_file'])) @unlink(storage_dir() . '/' . basename((string)$u['saved_sig_file']));
+                }
             }
             if (!$err) {
-                db()->prepare('UPDATE users SET saved_sig_text=?, saved_sig_file=COALESCE(?,saved_sig_file) WHERE id=?')->execute([substr($text, 0, 255) ?: null, $file, $u['id']]);
-                flash('Saved signature updated.');
+                db()->prepare('UPDATE users SET saved_sig_text=?, saved_sig_style=?, saved_sig_file=COALESCE(?,saved_sig_file) WHERE id=?')
+                    ->execute([mb_substr($text, 0, 255, 'UTF-8') ?: null, $style, $file, $u['id']]);
+                flash('Saved signature updated. It is offered when you sign documents sent to your email while signed in.');
             }
         } elseif ($action === 'clear_signature') {
             if (!empty($u['saved_sig_file'])) @unlink(storage_dir() . '/' . basename((string)$u['saved_sig_file']));
-            db()->prepare('UPDATE users SET saved_sig_text=NULL, saved_sig_file=NULL WHERE id=?')->execute([$u['id']]);
+            db()->prepare('UPDATE users SET saved_sig_text=NULL, saved_sig_style=NULL, saved_sig_file=NULL WHERE id=?')->execute([$u['id']]);
             flash('Saved signature removed.');
         } elseif ($action === 'closure') {
             db()->prepare('UPDATE users SET closure_requested_at=? WHERE id=?')->execute([now(), $u['id']]);
@@ -608,27 +770,47 @@ if ($page === 'profile') {
     }
     $u = current_user();
     layout('Profile', '<h1>Your profile</h1>' . ($err ? '<div class="err">' . e($err) . '</div>' : '')
-      . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="profile">'
+      . '<form method="post" class="sd-form">' . csrf_field() . '<input type="hidden" name="action" value="profile">'
       . '<label>Name<input name="name" autocomplete="name" maxlength="255" value="' . e($u['name'] ?? '') . '"></label><p>Email: ' . e($u['email']) . ' &middot; Role: ' . e($u['role'] ?? 'member') . '</p>'
       . '<label>Current password (only to change password)<input type="password" name="current_password" autocomplete="current-password"></label>'
       . '<label>New password (10+ characters, blank keeps current)<input type="password" name="password" autocomplete="new-password" minlength="10"></label><button>Save profile</button></form>'
-      . '<h2>Saved signature</h2><p class="muted">Current: ' . e($u['saved_sig_text'] ?? '(none)') . '</p>'
-      . '<form method="post" id="sigform">' . csrf_field() . '<input type="hidden" name="action" value="saved_signature">'
-      . '<label>Type your signature<input name="saved_sig_text" maxlength="255" value="' . e($u['saved_sig_text'] ?? '') . '"></label>'
-      . '<p class="muted" id="pad-label">Or draw it:</p><canvas id="pad" width="700" height="160" role="img" aria-labelledby="pad-label"></canvas><input type="hidden" name="sig_png" id="sig_png">'
-      . '<p class="sd-actions"><button>Save signature</button> <button type="button" class="secondary" id="pad-clear">Clear drawing</button></p></form>'
+      . '<h2>Saved signature</h2>'
+      . saved_signature_preview_html($u)
+      . '<p class="muted">When a document is sent to your email and you open it while signed in, you can apply this signature without drawing again.</p>'
+      . '<form method="post" id="sigform" enctype="multipart/form-data">' . csrf_field() . '<input type="hidden" name="action" value="saved_signature">'
+      . '<label>Type your signature<input name="saved_sig_text" id="saved_sig_text" maxlength="255" value="' . e($u['saved_sig_text'] ?? '') . '" placeholder="' . e($u['name'] ?? '') . '"></label>'
+      . '<div class="sd-sig-styles">' . saved_signature_style_cards($u) . '</div>'
+      . '<p class="muted" id="pad-label">Or draw it with your finger, stylus or mouse, above the line:</p>'
+      . '<p class="sd-rotate-hint muted">Tip: turning your phone sideways gives you a wider pad.</p>'
+      . '<canvas id="pad" class="sd-sig-canvas" width="700" height="200" role="img" aria-labelledby="pad-label"></canvas><input type="hidden" name="sig_png" id="sig_png">'
+      . '<div class="sd-pad-bar"><button type="button" id="pad-undo" class="btn-secondary" disabled>Undo stroke</button>'
+      . '<button type="button" class="btn-secondary" id="pad-clear" disabled>Clear</button></div>'
+      . '<div id="pad-preview-wrap" class="sd-pad-preview" hidden><span class="muted">How it will appear on documents:</span>'
+      . '<img id="pad-preview" alt="Your drawn signature as it will appear"></div>'
+      . '<label>Or upload a signature image (PNG or JPEG, 2 MB max)<input type="file" name="saved_sig_upload" accept="image/png,image/jpeg"></label>'
+      . '<p class="sd-actions"><button>Save signature</button></p></form>'
       . (($u['saved_sig_text'] ?? '') !== '' && ($u['saved_sig_text'] ?? null) !== null || !empty($u['saved_sig_file'])
           ? '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="clear_signature"><button class="danger">Remove saved signature</button></form>' : '')
+      . (function_exists('p5_profile_html') ? p5_profile_html($u) : '')
       . '<h2>Two-step verification</h2><p>' . (!empty($u['totp_enabled']) ? 'Enabled.' : 'Not enabled.') . ' <a href="index.php?page=two_step_setup">Set up two-step verification</a></p>'
       . v6_sessions_profile_html(db(), $u, session_id())
       . '<h2>Close account</h2>' . (!empty($u['closure_requested_at']) ? '<p>Closure requested ' . e($u['closure_requested_at']) . ' UTC.</p>'
         : '<p class="muted">An administrator reviews closure requests; your envelopes are not deleted immediately.</p><form method="post">' . csrf_field() . '<input type="hidden" name="action" value="closure"><button class="danger">Request account closure</button></form>')
-      . '<script>const c=document.getElementById("pad"),x=c.getContext("2d");let d=false,dirty=false;x.lineWidth=2.5;'
-      . 'function pos(e){const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]}'
-      . 'c.addEventListener("pointerdown",e=>{d=true;dirty=true;const[a,b]=pos(e);x.beginPath();x.moveTo(a,b)});'
-      . 'c.addEventListener("pointermove",e=>{if(!d)return;const[a,b]=pos(e);x.lineTo(a,b);x.stroke()});addEventListener("pointerup",()=>d=false);'
-      . 'document.getElementById("pad-clear").onclick=()=>{x.clearRect(0,0,c.width,c.height);dirty=false;document.getElementById("sig_png").value=""};'
-      . 'document.getElementById("sigform").onsubmit=()=>{if(dirty)document.getElementById("sig_png").value=c.toDataURL("image/png")};</script>');
+      . '<script src="'.asset_url('assets/sigpad.js').'" defer></script>'
+      . '<script>document.addEventListener("DOMContentLoaded",function(){'
+      . 'var dirty=false,pad=null;'
+      . 'function syncBtns(){["pad-undo","pad-clear"].forEach(function(id){var b=document.getElementById(id);if(b)b.disabled=!dirty})}'
+      . 'if(window.HankoSigPad){pad=window.HankoSigPad.create(document.getElementById("pad"),{exportWidth:1400,onChange:function(d){dirty=d;'
+      . 'var w=document.getElementById("pad-preview-wrap"),img=document.getElementById("pad-preview");'
+      . 'if(d&&pad){img.src=pad.toDataURL();w.hidden=false}else{img.removeAttribute("src");w.hidden=true;document.getElementById("sig_png").value=""}'
+      . 'syncBtns()}})}'
+      . 'document.getElementById("pad-clear").onclick=function(){if(pad)pad.clear()};'
+      . 'document.getElementById("pad-undo").onclick=function(){if(pad)pad.undo()};'
+      . 'var st=document.getElementById("saved_sig_text");function syncP(){var v=st.value.trim()||st.placeholder;'
+      . 'document.querySelectorAll("[data-sig-preview]").forEach(function(el){el.textContent=v})}'
+      . 'st.addEventListener("input",syncP);syncP();'
+      . 'document.getElementById("sigform").onsubmit=function(){if(dirty&&pad)document.getElementById("sig_png").value=pad.toDataURL()};'
+      . '});</script>');
     exit;
 }
 if ($page === 'two_step_setup') {

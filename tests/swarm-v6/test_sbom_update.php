@@ -166,10 +166,16 @@ check('ed25519 rfc8032 tampered msg rejected', !v6_update_ed25519_verify('x',
     hex2bin('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a')));
 
 $feed = 'https://updates.example.com/hankosign.json';
+// VERSION file is the real current version (config app_version may be
+// stale), so the offered update must be newer than it.
+$curVer = v6_app_version();
+$nextVer = ((int)explode('.', $curVer)[0] + 1) . '.0.0';
+setcfg(['app_version' => '0.0.1']);
+check('VERSION file wins over stale config app_version', v6_app_version() === $curVer && $curVer !== '0.0.1');
 $manifest = [
-    'version' => '6.1.0', 'released' => '2027-01-15',
+    'version' => $nextVer, 'released' => '2027-01-15',
     'changelog_url' => 'https://example.com/changelog',
-    'download_url' => 'https://example.com/hankosign-6.1.0.zip',
+    'download_url' => 'https://example.com/hankosign-' . $nextVer . '.zip',
     'sha256' => str_repeat('b', 64), 'notes' => 'Bug fixes.',
 ];
 $signedManifest = $manifest + ['signature' => $sign(v6_update_canonical_manifest($manifest))];
@@ -190,7 +196,7 @@ check('disabled by default, fetcher not called', $r['status'] === 'disabled' && 
 setcfg(['app_version' => '6.0.0', 'update_feed_url' => $feed, 'update_public_key_pem' => $pubPem]);
 $r = v6_update_check($fetcherFor([$feed => json_encode($signedManifest)]));
 check('update available with valid signature',
-    $r['status'] === 'update_available' && $r['latest_version'] === '6.1.0'
+    $r['status'] === 'update_available' && $r['latest_version'] === $nextVer
     && $r['download_url'] === $manifest['download_url'] && $r['sha256'] === $manifest['sha256'],
     json_encode($r));
 
@@ -200,7 +206,7 @@ $r = v6_update_check($fetcherFor([$feed => $rawManifest, $feed . '.sig' => $sign
 check('update available with detached .sig', $r['status'] === 'update_available', json_encode($r));
 
 // 4. Up to date.
-$old = $manifest; $old['version'] = '6.0.0';
+$old = $manifest; $old['version'] = $curVer;
 $oldSigned = $old + ['signature' => $sign(v6_update_canonical_manifest($old))];
 $r = v6_update_check($fetcherFor([$feed => json_encode($oldSigned)]));
 check('up to date', $r['status'] === 'up_to_date' && $r['download_url'] === null);
@@ -269,12 +275,13 @@ check('public key from file works', $r['status'] === 'update_available');
 setcfg(['app_version' => '6.0.0<script>', 'update_feed_url' => $feed, 'update_public_key_pem' => $pubPem]);
 $html = v6_update_admin_html(['status' => 'untrusted', 'message' => 'bad <b>sig</b>', 'download_url' => null]);
 check('update admin html escaped + csrf + form',
-    !str_contains($html, '<script>') && str_contains($html, '&lt;script&gt;')
+    !str_contains($html, '<script>') && !str_contains($html, '<b>sig</b>')
+    && str_contains($html, '&lt;b&gt;sig&lt;/b&gt;')
     && str_contains($html, 'name="csrf"') && str_contains($html, 'page=update_check')
     && !str_contains($html, 'Download version'));
 setcfg(['app_version' => '6.0.0']);
 $html = v6_update_admin_html();
-check('update admin html shows off by default', str_contains($html, 'off') && str_contains($html, '6.0.0'));
+check('update admin html shows off by default', str_contains($html, 'off') && str_contains($html, $curVer));
 
 // Cleanup fixture
 $it = new RecursiveIteratorIterator(

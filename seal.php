@@ -59,6 +59,9 @@ declare(strict_types=1);
  *   hankosign_seal_pdf_bytes(string $pdf, array $identity, array $opts = []): array  // + ['pdf'=>bytes]
  *   hankosign_seal_verify_file(string $path, array $opts = []): array
  *   hankosign_seal_verify_bytes(string $pdf, array $opts = []): array
+ *   hankosign_seal_audit_summary(array $sealResult): string  // human-readable, no paths/JSON
+ *   hankosign_audit_detail_display(string $event, string $detail): string
+ *        // render a stored audit detail safely (summarises JSON, removes paths)
  *
  * An "identity" is: ['cert_pem'=>string, 'key_pem'=>string,
  *                     'key_password'=>?string, 'chain_pem'=>string[] (extra certs)]
@@ -260,8 +263,8 @@ function hankosign_seal_generate_self_signed(array $dn, int $days = 1095, array 
     if ($key === false) throw new RuntimeException('openssl_pkey_new failed: ' . openssl_error_string());
 
     $dn = array_filter(array_merge([
-        'commonName' => 'HankoSign Seal',
-        'organizationName' => 'HankoSign',
+        'commonName' => (function_exists('org_name')?org_name():'Document signing').' Seal',
+        'organizationName' => function_exists('org_name')?org_name():'Document signing',
         'countryName' => 'AU',
     ], $dn), fn($v) => $v !== '' && $v !== null);
 
@@ -440,8 +443,8 @@ function hankosign_seal_identity_from_config(array $cfg): ?array
                 throw new RuntimeException('Seal identity appeared incomplete during creation; refusing to overwrite');
             }
             $id = hankosign_seal_generate_self_signed([
-                'commonName' => (string)($cfg['seal_cn'] ?? 'HankoSign Seal'),
-                'organizationName' => (string)($cfg['seal_org'] ?? 'HankoSign'),
+                'commonName' => (string)((!empty($cfg['seal_cn'])&&stripos((string)$cfg['seal_cn'],'hankosign')===false)?$cfg['seal_cn']:((function_exists('org_name')?org_name():'Document signing').' Seal')),
+                'organizationName' => (string)((!empty($cfg['seal_org'])&&stripos((string)$cfg['seal_org'],'hankosign')===false)?$cfg['seal_org']:(function_exists('org_name')?org_name():'Document signing')),
                 'countryName' => (string)($cfg['seal_country'] ?? 'AU'),
                 'emailAddress' => (string)($cfg['seal_email'] ?? ''),
             ], (int)($cfg['seal_days'] ?? 1095), [
@@ -1299,9 +1302,9 @@ function hankosign_seal_pdf_bytes(string $pdf, array $identity, array $opts = []
 
     $signingTime = (int)($opts['signing_time'] ?? time());
     $opts['signing_time'] = $signingTime;
-    $fieldName = 'HankoSignSeal_' . gmdate('YmdHis', $signingTime) . '_' . bin2hex(random_bytes(3));
+    $fieldName = 'DocumentSeal_' . gmdate('YmdHis', $signingTime) . '_' . bin2hex(random_bytes(3));
     $certParsed = openssl_x509_parse($identity['cert_pem']);
-    $signerName = (string)($opts['name'] ?? ($certParsed['subject']['CN'] ?? 'HankoSign Seal'));
+    $signerName = (string)($opts['name'] ?? ($certParsed['subject']['CN'] ?? 'Document Seal'));
 
     $sigEntries = [
         '/Type' => '/Sig',
@@ -1312,8 +1315,8 @@ function hankosign_seal_pdf_bytes(string $pdf, array $identity, array $opts = []
         '/Contents' => '<' . str_repeat('0', $contentsSize * 2) . '>',
         '/M' => "(D:" . gmdate('YmdHis', $signingTime) . "+00'00')",
         '/Name' => sdseal_pdf_text_string($signerName),
-        '/Reason' => sdseal_pdf_text_string((string)($opts['reason'] ?? 'Document sealed by HankoSign')),
-        '/Prop_Build' => '<< /App << /Name /HankoSign >> >>',
+        '/Reason' => sdseal_pdf_text_string((string)($opts['reason'] ?? 'Document sealed')),
+        '/Prop_Build' => '<< /App << /Name /DocumentSigning >> >>',
     ];
     if (!empty($opts['location'])) $sigEntries['/Location'] = sdseal_pdf_text_string((string)$opts['location']);
     if (!empty($opts['contact_info'])) $sigEntries['/ContactInfo'] = sdseal_pdf_text_string((string)$opts['contact_info']);
@@ -1470,6 +1473,172 @@ function hankosign_seal_pdf_file(string $in, string $out, array $identity, array
     $result['output'] = $out;
     $result['output_bytes'] = filesize($out);
     return $result;
+}
+
+/* ============================================ Audit-safe summaries ====== */
+/*
+ * Seal/LT result arrays are internal: they carry the output file path,
+ * certificate subject/issuer arrays, byte ranges and warning text that can
+ * name server files. They must never be json_encode()d into an audit detail
+ * or printed on an audit certificate / signed-PDF appendix, where signers
+ * read them. The helpers below are the only sanctioned rendering: a short
+ * human-readable summary built from a whitelist of fields.
+ *
+ * hankosign_audit_detail_display() is defence in depth for audit rows
+ * already stored by older versions (raw JSON, absolute paths): rendering
+ * summarises/redacts them without touching the stored row, so the audit
+ * hash chain over the stored detail stays verifiable.
+ */
+
+/** Clean one free-text piece for an audit certificate: no control chars,
+ *  no absolute or storage-relative server paths, bounded length. */
+function sdseal_audit_clean_text(string $s, int $max = 300): string
+{
+    $s = str_replace('\\/', '/', $s); // JSON-escaped slashes in legacy details
+    $s = (string)preg_replace('/[\x00-\x1F\x7F]+/', ' ', $s);
+    // Windows drive and UNC paths.
+    $s = (string)preg_replace('#\b[A-Za-z]:[\\\\/][^\s"\']*#', '[path removed]', $s);
+    $s = (string)preg_replace('#\\\\\\\\[^\s"\']+#', '[path removed]', $s);
+    // Unix absolute paths (at least two segments). The lookbehind keeps
+    // URLs (https://host/path), dates (15/12/2026) and words (and/or) intact.
+    $s = (string)preg_replace('#(?<![\w:/.\-])/(?:[\w.\-]+/)+[\w.\-]*#', '[path removed]', $s);
+    $s = (string)preg_replace('#(?<![\w:/.\-])~/(?:[\w.\-]+/)*[\w.\-]*#', '[path removed]', $s);
+    // Storage-relative internal filenames, e.g. storage/signed-2-ab12.pdf.
+    $s = (string)preg_replace('#\bstorage/[\w.\-]+#', '[path removed]', $s);
+    $s = trim((string)preg_replace('/\s+/', ' ', $s));
+    if (strlen($s) > $max) $s = rtrim(substr($s, 0, $max - 3)) . '...';
+    return $s;
+}
+
+/**
+ * Human-readable seal summary for the audit trail / certificate.
+ * Whitelist only: mode, seal name, self-signed/trusted status, timestamp
+ * status, sealed file size. Never the output path, subject/issuer arrays,
+ * byte range, field name or raw warnings.
+ */
+function hankosign_seal_audit_summary(array $res): string
+{
+    $parts = [];
+    $mode = (string)($res['mode'] ?? '');
+    $parts[] = 'Seal applied' . (preg_match('/^[a-z0-9][a-z0-9\-]*$/', $mode) ? ' (mode ' . $mode . ')' : '');
+    $name = sdseal_audit_clean_text((string)($res['signer_name'] ?? ''), 120);
+    if ($name !== '') $parts[] = 'seal name: ' . $name;
+    if (!empty($res['self_signed'])) {
+        $parts[] = 'certificate: self-signed (identity not verified by an authority)';
+    } elseif (!empty($res['chain_trusted'])) {
+        $parts[] = 'certificate: chains to the configured trusted bundle';
+    } else {
+        $issuer = is_array($res['signer_issuer'] ?? null)
+            ? sdseal_audit_clean_text((string)($res['signer_issuer']['CN'] ?? ''), 120) : '';
+        $parts[] = 'certificate: not self-signed'
+            . ($issuer !== '' ? ', issued by ' . $issuer : '')
+            . ' (chain trust not evaluated at sealing)';
+    }
+    $ts = is_array($res['timestamp'] ?? null) ? $res['timestamp'] : [];
+    $tsStatus = (string)($ts['status'] ?? (!empty($ts['present']) ? 'embedded' : 'none'));
+    if ($tsStatus === 'embedded') {
+        $gen = (string)($ts['gen_time'] ?? '');
+        $parts[] = 'timestamp: embedded'
+            . (preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/', $gen) ? ' at ' . $gen . ' UTC' : '');
+    } elseif ($tsStatus === 'failed') {
+        $parts[] = 'timestamp: could not be added';
+    } else {
+        $parts[] = 'timestamp: none';
+    }
+    $bytes = (int)($res['output_bytes'] ?? 0);
+    if ($bytes > 0) $parts[] = 'sealed file size: ' . $bytes . ' bytes';
+    return implode('; ', $parts);
+}
+
+/**
+ * Human-readable long-term-validation summary. Accepts a
+ * hankosign_pades_lt_verify_*() result, an upgrade result, or the small
+ * legacy audit array {level, dss, valid}. Whitelist only: level, validity,
+ * embedded-evidence counts, archive-timestamp presence, file size. Never
+ * VRI keys, output paths, notes or warnings.
+ */
+function sdseal_pades_lt_audit_summary(array $res): string
+{
+    $parts = ['Long-term validation data recorded'];
+    $level = (string)($res['level'] ?? '');
+    if (preg_match('/^[A-Za-z0-9][A-Za-z0-9\-]*$/', $level)) $parts[] = 'PAdES level: ' . $level;
+    if (array_key_exists('valid', $res) && $res['valid'] !== null) {
+        $parts[] = 'seal check: ' . (!empty($res['valid']) ? 'valid' : 'not valid');
+    }
+    $dss = is_array($res['dss'] ?? null) ? $res['dss'] : null;
+    if ($dss !== null) {
+        $counts = [];
+        foreach (['certs' => 'certificate', 'ocsps' => 'OCSP response', 'crls' => 'CRL'] as $k => $label) {
+            if (isset($dss[$k]) && is_numeric($dss[$k])) {
+                $n = (int)$dss[$k];
+                $counts[] = $n . ' ' . $label . ($n === 1 ? '' : 's');
+            }
+        }
+        $parts[] = 'embedded evidence: ' . ($counts !== [] ? implode(', ', $counts) : 'none recorded');
+    }
+    if (array_key_exists('archive_timestamp', $res)) {
+        $parts[] = 'archive timestamp: ' . (!empty($res['archive_timestamp']) ? 'present' : 'none');
+    } elseif (!empty($res['archive_timestamps']) && is_array($res['archive_timestamps'])) {
+        $parts[] = 'archive timestamp: present';
+    }
+    $bytes = (int)($res['output_bytes'] ?? 0);
+    if ($bytes > 0) $parts[] = 'file size: ' . $bytes . ' bytes';
+    return implode('; ', $parts);
+}
+
+/** Summarise a decoded documents-manifest audit detail without internal
+ *  stored filenames. Returns '' when the shape is not a manifest. */
+function sdseal_manifest_audit_summary(array $data): string
+{
+    if (!isset($data['documents']) || !is_array($data['documents'])) return '';
+    $docs = [];
+    foreach ($data['documents'] as $d) {
+        if (!is_array($d)) continue;
+        $name = sdseal_audit_clean_text(basename(str_replace('\\', '/', (string)($d['original_name'] ?? ''))), 160);
+        $sha = (string)($d['sha256'] ?? '');
+        $docs[] = ($name !== '' ? $name : 'document')
+            . (preg_match('/^[a-f0-9]{64}$/', $sha) ? ' (SHA-256 ' . $sha . ')' : '');
+    }
+    if ($docs === []) return '';
+    $out = 'Documents in this envelope (' . count($docs) . '): ' . implode('; ', $docs);
+    $msha = (string)($data['manifest_sha256'] ?? '');
+    if (preg_match('/^[a-f0-9]{64}$/', $msha)) $out .= '; manifest SHA-256 ' . $msha;
+    return $out;
+}
+
+/**
+ * Render a stored audit detail for the audit certificate, the signed-PDF
+ * appendix and the envelope audit table. Plain details pass through with
+ * server paths removed; JSON details (including rows stored by older
+ * versions) are summarised from whitelisted fields or omitted, never
+ * printed raw. The stored row is not modified.
+ */
+function hankosign_audit_detail_display(string $event, string $detail): string
+{
+    $trim = trim($detail);
+    if ($trim === '') return '';
+    if ($trim[0] === '{' || $trim[0] === '[') {
+        $data = json_decode($trim, true);
+        if (is_array($data)) {
+            if ($event === 'pades_sealed' || isset($data['mode'], $data['signer_name']) || isset($data['output'], $data['output_bytes'])) {
+                return hankosign_seal_audit_summary($data);
+            }
+            if ($event === 'pades_lt' || isset($data['level']) || (isset($data['dss']) && array_key_exists('valid', $data))) {
+                return sdseal_pades_lt_audit_summary($data);
+            }
+            $manifest = sdseal_manifest_audit_summary($data);
+            if ($manifest !== '') return $manifest;
+            return 'Recorded details omitted from this certificate.';
+        }
+        return 'Recorded details omitted from this certificate.';
+    }
+    // A JSON blob embedded in otherwise plain text: keep the plain lead-in,
+    // drop the blob (it can carry paths and internal fields).
+    if (preg_match('/\{\s*"/', $trim, $m, PREG_OFFSET_CAPTURE)) {
+        $lead = sdseal_audit_clean_text(substr($trim, 0, $m[0][1]), 500);
+        return ($lead !== '' ? $lead . ' ' : '') . '(recorded details omitted)';
+    }
+    return sdseal_audit_clean_text($trim, 1000);
 }
 
 /* ============================================================ Verify ===== */

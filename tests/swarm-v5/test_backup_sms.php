@@ -415,7 +415,7 @@ $clock = static function () use (&$now) { return $now; };
 $smsCfg = [
     'sms_enabled' => true, 'sms_provider' => 'twilio',
     'sms_api_base' => 'https://api.twilio.example.test',
-    'sms_account_sid' => 'AC_TEST_ACCOUNT', 'sms_auth_token' => 'twilio-token',
+    'sms_account_sid' => 'ACTESTACCOUNT123', 'sms_auth_token' => 'twilio-token',
     'sms_from' => '+61400000000', 'sms_code_pepper' => 'test-pepper-0123456789abcdef',
     'sms_resend_cooldown_seconds' => 0, 'app_name' => 'HankoSign Test',
 ];
@@ -430,10 +430,10 @@ $sent = $svc->smsSend('signer:42', '+61 412 345 678', '203.0.113.9');
 eq($sent['status'], 'sent', 'SMS send ok');
 eq($sent['phone_masked'], '**********78', 'phone masked in result');
 eq(count($captured), 1, 'Twilio transport called once');
-eq($captured[0]['url'], 'https://api.twilio.example.test/2010-04-01/Accounts/AC_TEST_ACCOUNT/Messages.json',
+eq($captured[0]['url'], 'https://api.twilio.example.test/2010-04-01/Accounts/ACTESTACCOUNT123/Messages.json',
     'Twilio Messages URL shape');
 eq($captured[0]['headers']['Authorization'],
-    'Basic ' . base64_encode('AC_TEST_ACCOUNT:twilio-token'), 'Twilio Basic auth header');
+    'Basic ' . base64_encode('ACTESTACCOUNT123:twilio-token'), 'Twilio Basic auth header');
 parse_str($captured[0]['body'], $form);
 eq($form['To'], '+61412345678', 'Twilio form To normalized E.164');
 eq($form['From'], '+61400000000', 'Twilio form From');
