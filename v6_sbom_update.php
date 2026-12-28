@@ -10,10 +10,14 @@ declare(strict_types=1);
  * SECURITY INVARIANTS
  *  - SBOM never includes config.php, .env*, key/cert material, or anything
  *    under storage/ (signed PDFs, SQLite DB). Only code + licence files.
- *  - Update checking is OFF unless config update_feed_url is set. No
- *    phone-home by default, no telemetry, no auto-download, no auto-apply:
- *    a trusted result only *shows* the admin a download link + SHA-256 to
- *    verify manually. Applying an update stays a manual file upload.
+ *  - LEGACY update feed: superseded by GitHub Releases updates
+ *    (github_update.php, docs/AUTO-UPDATE.md), which is the only update
+ *    path Settings should show. The feed check below is kept only for
+ *    installs that already configured update_feed_url, and for its
+ *    signature verifier, which the GitHub updater reuses. It is OFF
+ *    unless config update_feed_url is set. No phone-home by default, no
+ *    telemetry, no auto-download, no auto-apply: a trusted result only
+ *    *shows* the admin a download link + SHA-256 to verify manually.
  *  - An update is offered only if its manifest signature verifies against
  *    the configured public key. Unsigned / tampered / wrong-key manifests
  *    return status "untrusted" with download_url = null.
@@ -48,7 +52,58 @@ function v6_sbom_e($v): string {
         : htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+// ------------------------------------------------- shared safe defaults
+// Retention and session-timeout semantics live here because lib.php loads
+// this file on every request and cron.php loads lib.php, so Settings and
+// cron share one definition instead of drifting apart.
+
+/** Warn in Settings when completed documents are deleted this quickly. */
+const HANKOSIGN_RETENTION_WARN_DAYS = 30;
+
+/**
+ * Retention days from the stored setting. 0, empty, negative or
+ * non-numeric all mean "keep forever": cron must never delete on those.
+ * Only a value of 1 or more enables timer deletion.
+ */
+function hankosign_retention_days($raw): int {
+    if ($raw === null) return 0;
+    $raw = trim((string)$raw);
+    if ($raw === '' || !is_numeric($raw)) return 0;
+    return max(0, (int)$raw);
+}
+
+/** Plain-language warning for Settings, or null when no warning is due. */
+function hankosign_retention_warning($raw): ?string {
+    $days = hankosign_retention_days($raw);
+    if ($days < 1 || $days >= HANKOSIGN_RETENTION_WARN_DAYS) return null;
+    return 'Warning: completed documents are deleted after ' . $days
+        . ($days === 1 ? ' day' : ' days')
+        . '. That is less than ' . HANKOSIGN_RETENTION_WARN_DAYS
+        . ' days, so signed documents and their audit records will be removed quickly. '
+        . 'Set retention to 0 to keep completed documents forever.';
+}
+
+/** New-install session timeout: 8 hours of inactivity. */
+const HANKOSIGN_SESSION_TIMEOUT_DEFAULT_MINUTES = 480;
+
+/**
+ * Session timeout minutes from the stored setting. An absent/empty
+ * setting (new install, never saved) uses the 8-hour default; an
+ * explicitly saved 0 still means "never" for installs that chose it,
+ * and any positive value is used as saved.
+ */
+function hankosign_session_timeout_minutes($raw): int {
+    if ($raw === null || trim((string)$raw) === '' || !is_numeric(trim((string)$raw))) {
+        return HANKOSIGN_SESSION_TIMEOUT_DEFAULT_MINUTES;
+    }
+    return max(0, (int)trim((string)$raw));
+}
+
 function v6_app_version(): string {
+    // VERSION file ships with the code and is stamped by the release
+    // builder/updater, so it wins over a stale config app_version.
+    $v = trim((string)@file_get_contents(__DIR__ . '/VERSION'));
+    if ($v !== '') return $v;
     if (defined('HANKOSIGN_VERSION')) return (string)constant('HANKOSIGN_VERSION');
     if (defined('APP_VERSION')) return (string)constant('APP_VERSION');
     $v = trim((string)(v6_sbom_config()['app_version'] ?? ''));
@@ -635,7 +690,8 @@ function v6_update_check(?callable $fetcher = null): array {
     $feed = trim((string)($c['update_feed_url'] ?? ''));
     if ($feed === '') {
         return array_merge($base, ['status' => 'disabled',
-            'message' => 'Update checking is off (update_feed_url is empty). Nothing was contacted.']);
+            'message' => 'The legacy update feed is off and superseded by GitHub updates. '
+                       . 'Nothing was contacted.']);
     }
     $allowLoop = !empty($c['update_allow_http_loopback']);
     $base['feed_host'] = (string)(parse_url($feed, PHP_URL_HOST) ?? '');
@@ -714,18 +770,42 @@ function v6_update_check(?callable $fetcher = null): array {
                    . 'back up, then upload the files — nothing is installed automatically.']);
 }
 
+/**
+ * Legacy feed status. 'superseded' is always true: GitHub Releases
+ * (gh_update_status() in github_update.php) is the supported update
+ * path, and Settings must show that one section only.
+ */
+function v6_update_legacy_status(): array {
+    $feed = trim((string)(v6_sbom_config()['update_feed_url'] ?? ''));
+    return [
+        'superseded' => true,
+        'enabled' => $feed !== '',
+        'feed_host' => $feed !== '' ? (string)(parse_url($feed, PHP_URL_HOST) ?? '') : null,
+        'signature_key_configured' => v6_update_public_key() !== null,
+        'current_version' => v6_app_version(),
+    ];
+}
+
+/**
+ * Legacy feed card, kept only so an install that already configured
+ * update_feed_url can still check it. Settings and the Updates page
+ * should NOT render this next to gh_update_admin_html(): two update
+ * sections read as a contradiction. When the feed is off (the default)
+ * this says so plainly and offers no button.
+ */
 function v6_update_admin_html(?array $result = null): string {
-    $c = v6_sbom_config();
-    $feed = trim((string)($c['update_feed_url'] ?? ''));
-    $host = $feed !== '' ? (string)(parse_url($feed, PHP_URL_HOST) ?? '') : '';
-    $keySet = v6_update_public_key() !== null;
-    $html = '<div class="card"><h2>Updates</h2>'
+    $legacy = v6_update_legacy_status();
+    $host = (string)($legacy['feed_host'] ?? '');
+    $keySet = $legacy['signature_key_configured'];
+    $html = '<div class="card"><h2>Legacy update feed (superseded)</h2>'
         . '<p>Current version: <strong>' . v6_sbom_e(v6_app_version()) . '</strong></p>'
-        . '<p class="muted">Update feed: ' . ($feed === ''
-            ? 'off — this server never contacts an update server (set update_feed_url in config.php to enable).'
+        . '<p class="muted">Superseded by GitHub updates above; this legacy feed is not '
+        . 'the update path for this install. Legacy feed: ' . (!$legacy['enabled']
+            ? 'off, and it should stay off. Updates are checked and installed from the '
+              . 'GitHub updates section.'
             : 'configured (' . v6_sbom_e($host) . '), checked only when you press the button. '
-              . 'Signature key: ' . ($keySet ? 'configured.' : 'NOT configured — checks will be refused.'))
-        . ' Updates are never downloaded or installed automatically.</p>';
+              . 'Signature key: ' . ($keySet ? 'configured.' : 'NOT configured, so checks will be refused.'))
+        . ' Nothing is downloaded or installed automatically from this feed.</p>';
     if ($result !== null) {
         $status = (string)($result['status'] ?? 'error');
         $cls = $status === 'update_available' ? 'flash' : (in_array($status, ['error', 'untrusted'], true) ? 'err' : 'muted');
@@ -741,8 +821,10 @@ function v6_update_admin_html(?array $result = null): string {
             if (!empty($result['notes'])) $html .= '<p>' . v6_sbom_e($result['notes']) . '</p>';
         }
     }
-    $html .= '<form method="post" action="index.php?page=update_check">'
-        . (function_exists('csrf_field') ? csrf_field() : '')
-        . '<button type="submit" class="btn btn-secondary">Check for updates</button></form></div>';
-    return $html;
+    if ($legacy['enabled']) {
+        $html .= '<form method="post" action="index.php?page=update_check">'
+            . (function_exists('csrf_field') ? csrf_field() : '')
+            . '<button type="submit" class="btn btn-secondary">Check legacy feed</button></form>';
+    }
+    return $html . '</div>';
 }

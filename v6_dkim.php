@@ -26,7 +26,7 @@ declare(strict_types=1);
 const V6_DKIM_ENC_PREFIX = 'enc:v1:';
 const V6_DKIM_PLAIN_PREFIX = 'plain:v1:';
 const V6_DKIM_ENC_AAD = 'hankosign:dkim_private_key:v1';
-const V6_DKIM_SIGNED_HEADERS = ['From', 'To', 'Subject', 'Date', 'MIME-Version', 'Content-Type'];
+const V6_DKIM_SIGNED_HEADERS = ['From', 'To', 'Subject', 'Date', 'MIME-Version', 'Content-Type', 'Reply-To'];
 
 /* ------------------------------------------------------------------ */
 /* Small local helpers (no lib.php dependency)                         */
@@ -82,6 +82,31 @@ function v6_dkim_config_bool(string $key, bool $default): bool
         return $v;
     }
     return in_array(strtolower(trim((string)$v)), ['1', 'true', 'yes', 'on'], true);
+}
+
+/**
+ * True when mail is sent through the Brevo HTTP API (brevo_api_key set).
+ * Brevo mail never passes through the in-app DKIM signer: authentication
+ * is handled by the domain authenticated in Brevo, so an in-app sending
+ * domain is optional in that setup, not a missing requirement.
+ */
+function v6_dkim_brevo_configured(): bool
+{
+    $v = v6_dkim_config('brevo_api_key', '');
+    return is_string($v) && trim($v) !== '';
+}
+
+/** Admin notice explaining provider authentication, or '' without Brevo. */
+function v6_dkim_provider_notice_html(): string
+{
+    if (!v6_dkim_brevo_configured()) {
+        return '';
+    }
+    return '<div class="flash">Mail is sent through Brevo, so authentication is handled '
+        . 'by your Brevo-authenticated domain: DKIM, SPF and DMARC are set up in Brevo, '
+        . 'not here. Adding a sending domain on this page is optional and is not used '
+        . 'for Brevo mail. It only signs mail sent through SMTP or PHP mail() if you '
+        . 'stop using Brevo.</div>';
 }
 
 /* ------------------------------------------------------------------ */
@@ -880,9 +905,11 @@ function v6_dkim_find_verified(PDO $pdo, string $fromDomain): ?array
 
 /**
  * The one call the mailer makes: returns a DKIM-Signature header value
- * to prepend, or null to send unsigned (signing disabled via
- * dkim_enabled=false, no verified domain aligned with the From header,
- * or any error -- logged, never thrown, so mail is never blocked).
+ * to prepend, or null to send without an in-app signature (signing
+ * disabled via dkim_enabled=false, no verified domain aligned with the
+ * From header, or any error -- logged, never thrown, so mail is never
+ * blocked). Brevo API mail does not call this at all: the provider
+ * authenticates the domain, so no in-app domain is needed for it.
  * $headers is assoc name=>value exactly as transmitted; $body is the
  * exact body transmitted (CRLF or LF, canonicalisation handles both).
  */
@@ -985,11 +1012,17 @@ function v6_dkim_admin_html(PDO $pdo): string
 {
     $rows = v6_dkim_list_domains($pdo);
     $csrf = function_exists('csrf_field') ? csrf_field() : '';
+    $brevo = v6_dkim_brevo_configured();
     $h = '<h1>Sending domains</h1>'
         . '<p>DKIM-sign outgoing mail from your own domain, with SPF and DMARC, so signing '
         . 'invitations are less likely to land in spam. Add the domain used in the mail_from '
-        . 'address, publish the DNS records shown, then Verify. Mail is signed only while a '
-        . 'domain is <strong>verified</strong>; anything else sends unsigned as today.</p>';
+        . 'address, publish the DNS records shown, then Verify. '
+        . ($brevo
+            ? 'Because mail goes through Brevo, this page is optional: Brevo authenticates '
+              . 'your domain, and a domain added here would not sign Brevo mail.</p>'
+            : 'Mail is signed only while a domain is <strong>verified</strong>; '
+              . 'anything else sends without an in-app DKIM signature.</p>')
+        . v6_dkim_provider_notice_html();
 
     if (v6_dkim_resolve_key() === null) {
         if (v6_dkim_config_bool('dkim_allow_plaintext_key', false)) {
@@ -1000,13 +1033,19 @@ function v6_dkim_admin_html(PDO $pdo): string
         } else {
             $h .= '<div class="flash">No dkim_encryption_key (or totp_encryption_key) is configured, '
                 . 'so adding a domain will be refused rather than store a plaintext private key. '
+                . ($brevo
+                    ? 'You only need this if you want in-app DKIM for SMTP or PHP mail(); '
+                      . 'Brevo mail does not need it. '
+                    : '')
                 . 'Generate one with: php -r "echo base64_encode(random_bytes(32)),PHP_EOL;" '
                 . 'and set dkim_encryption_key in config.php.</div>';
         }
     }
     if (!v6_dkim_config_bool('dkim_enabled', true)) {
-        $h .= '<div class="flash">DKIM signing is currently disabled (dkim_enabled=false); '
-            . 'verified domains will not sign until it is re-enabled.</div>';
+        $h .= '<div class="flash">In-app DKIM signing is currently disabled (dkim_enabled=false); '
+            . 'verified domains will not sign until it is re-enabled.'
+            . ($brevo ? ' Brevo mail is unaffected, because Brevo authenticates your domain.' : '')
+            . '</div>';
     }
 
     $h .= '<h2>Add sending domain</h2>'
@@ -1020,7 +1059,10 @@ function v6_dkim_admin_html(PDO $pdo): string
         . 'another service.</p>';
 
     if ($rows === []) {
-        $h .= '<p>No sending domains yet.</p>';
+        $h .= $brevo
+            ? '<p>No in-app sending domains. That is fine while Brevo sends your mail, '
+              . 'because Brevo authenticates your domain.</p>'
+            : '<p>No sending domains yet.</p>';
     }
     foreach ($rows as $row) {
         $id = (int)$row['id'];
@@ -1065,7 +1107,7 @@ function v6_dkim_admin_html(PDO $pdo): string
             $h .= '<div class="flash">' . v6_dkim_e($ex->getMessage()) . '</div>';
             continue;
         }
-        $h .= '<table><thead><tr><th>Type</th><th>Host</th><th>Value</th><th></th></tr></thead><tbody>';
+        $h .= '<div class="sd-table-wrap"><table><thead><tr><th scope="col">Type</th><th scope="col">Host</th><th scope="col">Value</th><th scope="col"><span class="sd-sr-only">Action</span></th></tr></thead><tbody>';
         foreach ($records as $i => $rec) {
             $fieldId = 'dkim-rec-' . $id . '-' . $i;
             $h .= '<tr><td>' . v6_dkim_e($rec['type']) . '</td>'
@@ -1077,7 +1119,7 @@ function v6_dkim_admin_html(PDO $pdo): string
                 . '<span class="muted">' . v6_dkim_e($rec['note']) . '</span></td>'
                 . '<td><button type="button" data-dkim-copy="' . $fieldId . '">Copy value</button></td></tr>';
         }
-        $h .= '</tbody></table>';
+        $h .= '</tbody></table></div>';
     }
 
     $h .= '<script>(function(){'

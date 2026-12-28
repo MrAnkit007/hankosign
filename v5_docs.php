@@ -51,6 +51,138 @@ function v5doc_text(string $s): string
         ? mb_convert_encoding($s, 'Windows-1252', 'UTF-8') : $s;
 }
 
+/**
+ * Stamp one field inside its editor box (Phase 2 w/h geometry, mm here).
+ * Signature/initials images scale to fit the box keeping aspect ratio;
+ * typed signatures shrink to fit; text wraps inside the box and clips
+ * with an ellipsis rather than spilling over neighbouring clauses.
+ * Shared by the single-document path (lib.php) and the merge below.
+ */
+function v5doc_stamp_field($pdf, array $f, ?array $s, float $x, float $y, float $bw, float $bh, float $pageH, string $dir): void
+{
+    $bw = max(4.0, $bw); $bh = max(2.5, $bh);
+    $type = (string)($f['type'] ?? 'text');
+    $fontSize = function_exists('field_font_size') ? field_font_size($f['font_size'] ?? null) : null;
+    $fitImage = function (string $path) use ($pdf, $x, $y, $bw, $bh): bool {
+        $info = @getimagesize($path);
+        if (!$info || empty($info[0]) || empty($info[1])) return false;
+        $scale = min($bw / $info[0], $bh / $info[1]);
+        $w = $info[0] * $scale; $h = $info[1] * $scale;
+        $pdf->Image($path, $x, $y + max(0.0, ($bh - $h) / 2), $w, $h, 'PNG');
+        return true;
+    };
+    if ($type === 'signature' && $s && ($s['sig_type'] ?? '') !== 'none') {
+        $sigPath = !empty($s['sig_file']) ? $dir . '/' . basename(str_replace('\\', '/', (string)$s['sig_file'])) : '';
+        if ($sigPath === '' || !is_file($sigPath) || !$fitImage($sigPath)) {
+            $text = v5doc_text((string)(($s['sig_text'] ?? '') ?: ($s['name'] ?? '')));
+            $size = $fontSize ?? max(8.0, min(20.0, $bh * 1.9));
+            $pdf->SetFont('Times', 'I', $size);
+            while ($size > 7.0 && $pdf->GetStringWidth($text) > $bw) {
+                $size -= 1.0; $pdf->SetFont('Times', 'I', $size);
+            }
+            $pdf->SetXY($x, $y);
+            $pdf->Cell($bw, $bh, $text);
+        }
+        $pdf->SetFont('Helvetica', '', 7);
+        $capY = $y + $bh + 0.8;
+        if ($capY + 4 > $pageH) $capY = max(0.0, $y - 4.8);
+        $pdf->SetXY($x, $capY);
+        $signedTs = !empty($s['signed_at']) ? strtotime((string)$s['signed_at'] . ' UTC') : false;
+        $pdf->Cell(max($bw, 70.0), 4, v5doc_text('Signed by ' . ($s['name'] ?? '') . ' '
+            . ($signedTs !== false ? gmdate('d/m/Y H:i', $signedTs) : (string)($s['signed_at'] ?? '')) . ' UTC'));
+        return;
+    }
+    if ($type === 'initials' && $s && !empty($s['initials_file'])) {
+        $ipath = $dir . '/' . basename(str_replace('\\', '/', (string)$s['initials_file']));
+        if (is_file($ipath) && $fitImage($ipath)) return;
+    }
+    // Phase 5: photo field stamps the uploaded image filling the box.
+    if ($type === 'photo') {
+        $pv = basename(str_replace('\\', '/', (string)($f['value'] ?? '')));
+        if ($pv !== '' && is_file($dir . '/' . $pv)) {
+            $info = @getimagesize($dir . '/' . $pv);
+            if ($info) { $pdf->Image($dir . '/' . $pv, $x, $y, $bw, $bh, str_ends_with(strtolower($pv), '.png') ? 'PNG' : 'JPG'); }
+        }
+        return;
+    }
+    // Phase 5: comb field stamps one capital centred in each box.
+    if ($type === 'comb') {
+        $val = strtoupper((string)($f['value'] ?? ''));
+        if ($val === '') return;
+        $cells = null;
+        $cj = json_decode((string)($f['options'] ?? ''), true);
+        if (is_array($cj) && !empty($cj['cells']) && is_array($cj['cells'])) $cells = $cj['cells'];
+        if (!$cells) { $cells = []; for ($i = 0; $i < 10; $i++) $cells[] = ['x' => $i / 10, 'w' => 1 / 10, 'brk' => false]; }
+        foreach ($cells as &$c) { if ((float)($c['x'] ?? 0) > 1.5 || (float)($c['w'] ?? 0) > 1.5) { $c['x'] = (float)$c['x'] / 100; $c['w'] = (float)$c['w'] / 100; } if (!empty($c['group'])) $c['brk'] = true; }
+        unset($c);
+        // Group-aware letter mapping (15/08/1998 into DD/MM/YYYY groups).
+        $letters = array_fill(0, count($cells), '');
+        $groups = false; foreach ($cells as $c) if (!empty($c['brk'])) $groups = true;
+        $t = $val;
+        if ($groups && preg_match('/[\/.-]/', $t)) {
+            $i = 0;
+            foreach (mb_str_split($t) as $ch) {
+                if (preg_match('/[\/.-]/', $ch)) { $j = $i; while ($j < count($cells) && empty($cells[$j]['brk'])) $j++; $i = $j; continue; }
+                if ($i >= count($cells)) break;
+                $letters[$i++] = $ch === ' ' ? '' : $ch;
+            }
+        } else {
+            $bare = preg_replace('/[\/.-]/', '', $t);
+            if (mb_strlen($bare) <= count($cells) && mb_strlen($t) > count($cells)) $t = $bare;
+            foreach (mb_str_split($t) as $i => $ch) { if ($i >= count($cells)) break; $letters[$i] = $ch === ' ' ? '' : $ch; }
+        }
+        $size = $fontSize ?? max(7.0, min(16.0, $bh * 1.7));
+        $pdf->SetFont('Helvetica', '', $size);
+        foreach ($letters as $i => $ch) {
+            if ($ch === '') continue;
+            $cx = $x + (float)$cells[$i]['x'] * $bw; $cw = (float)$cells[$i]['w'] * $bw;
+            $tw = $pdf->GetStringWidth(v5doc_text($ch));
+            $pdf->SetXY($cx + max(0.0, ($cw - $tw) / 2), $y + max(0.0, ($bh - $size * 0.36) / 2));
+            $pdf->Cell($tw + 1, $size * 0.36, v5doc_text($ch));
+        }
+        return;
+    }
+    $val = (string)($f['value'] ?? '');
+    if ($type === 'date' && preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $val, $dm)) {
+        $val = $dm[3] . '/' . $dm[2] . '/' . $dm[1]; // legacy ISO -> DD/MM/YYYY
+    }
+    // Phase 4: a conditional field hidden at signing has empty value and
+    // must not stamp (checkbox would otherwise stamp an empty box).
+    if ($val === '' && !empty($f['conditional'])) return;
+    if ($type === 'checkbox') {
+        $val = ($val === '1' || strtolower($val) === 'yes')
+            ? '[x] ' . ($f['label'] ?? '') : '[ ] ' . ($f['label'] ?? '');
+    }
+    if ($val === '') return;
+    $size = $fontSize ?? ($type === 'initials'
+        ? max(8.0, min(16.0, $bh * 1.6))
+        : max(7.0, min(12.0, $bh * 1.55)));
+    $pdf->SetFont($type === 'initials' ? 'Times' : 'Helvetica', $type === 'initials' ? 'I' : '', $size);
+    $lineH = $size * 0.45; // mm per line at this size (approx 1.28x leading)
+    $maxLines = max(1, (int)floor($bh / $lineH));
+    // Word-wrap to the box width using real string widths.
+    $words = preg_split('/\s+/', v5doc_text($val)) ?: [];
+    $lines = []; $cur = '';
+    foreach ($words as $word) {
+        $try = $cur === '' ? $word : $cur . ' ' . $word;
+        if ($pdf->GetStringWidth($try) <= $bw || $cur === '') { $cur = $try; continue; }
+        $lines[] = $cur; $cur = $word;
+    }
+    if ($cur !== '') $lines[] = $cur;
+    if (count($lines) > $maxLines) {
+        $lines = array_slice($lines, 0, $maxLines);
+        $last = $lines[$maxLines - 1];
+        while ($last !== '' && $pdf->GetStringWidth($last . '...') > $bw) $last = substr($last, 0, -1);
+        $lines[$maxLines - 1] = $last . '...';
+    }
+    foreach ($lines as $i => $ln) {
+        // Single over-long word: hard-clip to the box.
+        while ($ln !== '' && $pdf->GetStringWidth($ln) > $bw) $ln = substr($ln, 0, -1);
+        $pdf->SetXY($x, $y + $i * $lineH);
+        $pdf->Cell($bw, $lineH, $ln);
+    }
+}
+
 function v5doc_trunc(string $s, int $max): string
 {
     if (function_exists('trunc')) return trunc($s, $max);
@@ -761,29 +893,9 @@ function v5doc_merge_pdfs(array $docs, string $destPath, array $opts = []): arra
                 $s = null;
                 if (isset($f['signer_id'])) $s = $signerById[(int)$f['signer_id']] ?? null;
                 elseif (isset($f['signer'])) $s = $signers[(int)$f['signer'] - 1] ?? null;
-                if (($f['type'] ?? '') === 'signature' && $s) {
-                    $sigPath = !empty($s['sig_file'])
-                        ? v5doc_storage_dir($opts) . '/' . basename(str_replace('\\', '/', (string)$s['sig_file']))
-                        : '';
-                    if ($sigPath !== '' && is_file($sigPath)) {
-                        $pdf->Image($sigPath, $x, $y, 45, 0, 'PNG');
-                    } else {
-                        $pdf->SetFont('Times', 'I', 16); $pdf->SetXY($x, $y);
-                        $pdf->Cell(60, 8, v5doc_text((string)(($s['sig_text'] ?? '') ?: ($s['name'] ?? ''))));
-                    }
-                    $pdf->SetFont('Helvetica', '', 7); $pdf->SetXY($x, $y + 14);
-                    $pdf->Cell(70, 4, v5doc_text('Signed by ' . ($s['name'] ?? '') . ' ' . ($s['signed_at'] ?? '') . ' UTC'));
-                } else {
-                    $val = (string)($f['value'] ?? '');
-                    if (($f['type'] ?? '') === 'checkbox') {
-                        $val = ($val === '1' || strtolower($val) === 'yes')
-                            ? '[x] ' . ($f['label'] ?? '') : '[ ] ' . ($f['label'] ?? '');
-                    }
-                    if (($f['type'] ?? '') === 'initials') $pdf->SetFont('Times', 'I', 14);
-                    else $pdf->SetFont('Helvetica', '', 11);
-                    $pdf->SetXY($x, $y);
-                    $pdf->Cell(80, 6, v5doc_text($val));
-                }
+                if (function_exists('field_size')) { [$fw, $fh] = field_size($f); }
+                else { $fw = 22.0; $fh = 5.0; }
+                v5doc_stamp_field($pdf, $f, $s, $x, $y, $fw / 100 * $size['width'], $fh / 100 * $size['height'], $size['height'], v5doc_storage_dir($opts));
             }
         }
         // Fields beyond this document's real page count are recorded in the
@@ -1570,7 +1682,7 @@ function v5doc_docx_render_pdf(array $parsed, string $destPath, array $opts = []
     $pdf->SetMargins($margin, $margin, $margin);
     $pdf->SetAutoPageBreak(false);
     $pdf->SetTitle(v5doc_text((string)($parsed['title'] ?? $opts['title'] ?? 'Document')));
-    $pdf->SetCreator('HankoSign');
+    $pdf->SetCreator(function_exists('org_name')?org_name():'Document signing');
     $availW = (float)$page['w_mm'] - 2 * $margin;
     $bottom = (float)$page['h_mm'] - $margin;
     $pages = 0;

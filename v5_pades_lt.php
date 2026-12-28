@@ -68,6 +68,8 @@ declare(strict_types=1);
  *   hankosign_pades_lt_parse_ocsp(string $der): array   // OCSPResponse or BasicOCSPResponse
  *   hankosign_pades_lt_parse_crl(string $der): array
  *   hankosign_pades_lt_vri_key(string $cmsDer): string  // uppercase hex SHA-1
+ *   hankosign_pades_lt_audit_summary(array $result): string
+ *        // human-readable, whitelist only: no output path, VRI keys or JSON
  *
  * Requires seal.php to be loaded first (DER/PDF/TSA helpers are reused,
  * seal.php itself is not modified).
@@ -1533,7 +1535,7 @@ function hankosign_pades_lt_add_archive_timestamp_bytes(string $pdf, array $opts
     }
     $now = (int)($opts['signing_time'] ?? time());
     $fieldName = (string)($opts['field_name']
-        ?? 'HankoSignDocTS_' . gmdate('YmdHis', $now) . '_' . bin2hex(random_bytes(3)));
+        ?? 'DocTS_' . gmdate('YmdHis', $now) . '_' . bin2hex(random_bytes(3)));
     $sigEntries = [
         '/Type' => '/DocTimeStamp',
         '/Filter' => '/Adobe.PPKLite',
@@ -1541,7 +1543,7 @@ function hankosign_pades_lt_add_archive_timestamp_bytes(string $pdf, array $opts
         '/ByteRange' => '[0 0000000000 0000000000 0000000000]',
         '/Contents' => '<' . str_repeat('0', $contentsSize * 2) . '>',
         '/M' => sdlt_pdf_date($now),
-        '/Prop_Build' => '<< /App << /Name /HankoSign >> >>',
+        '/Prop_Build' => '<< /App << /Name /DocumentSigning >> >>',
     ];
     $widget = sdseal_pdf_dict_build([
         '/Type' => '/Annot', '/Subtype' => '/Widget', '/FT' => '/Sig',
@@ -1682,6 +1684,21 @@ function hankosign_pades_lt_upgrade_file(string $in, string $out, array $opts = 
     $result['output'] = $out;
     $result['output_bytes'] = filesize($out);
     return $result;
+}
+
+/**
+ * Human-readable long-term-validation summary for the audit trail /
+ * certificate. Accepts a verify result, an upgrade result, or the small
+ * legacy audit array {level, dss, valid}. Whitelist only (level, validity,
+ * embedded-evidence counts, archive-timestamp presence, file size): result
+ * arrays also carry the output path and VRI keys, which must never be
+ * json_encode()d into an audit detail or printed for signers.
+ */
+function hankosign_pades_lt_audit_summary(array $result): string
+{
+    // seal.php is required before this file loads, so the shared whitelist
+    // renderer is available; it also covers legacy stored audit rows.
+    return sdseal_pades_lt_audit_summary($result);
 }
 
 /* ============================================================ verify ===== */

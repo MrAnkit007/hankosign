@@ -1049,12 +1049,12 @@ function v5_totp_parse_key(?string $key): ?string
     if ($key === null) {
         return null;
     }
+    if (strlen($key) === 32 && stripos($key, 'CHANGE_ME') === false) {
+        return $key; // raw bytes: never trim, edge bytes may be whitespace
+    }
     $key = trim($key);
     if ($key === '' || stripos($key, 'CHANGE_ME') !== false) {
         return null;
-    }
-    if (strlen($key) === 32) {
-        return $key; // raw bytes
     }
     if (preg_match('/^[0-9a-fA-F]{64}$/', $key)) {
         $raw = hex2bin($key);

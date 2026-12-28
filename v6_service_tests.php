@@ -79,6 +79,7 @@ function v6st_scrub(string $s, array $cfg): string
     }
     $s = (string)preg_replace('/(Authorization\s*:\s*)(Basic|Bearer)\s+\S+/i', '$1$2 [masked]', $s);
     $s = (string)preg_replace('/(Signature=)[0-9a-f]{16,}/i', '$1[masked]', $s);
+    $s = (string)preg_replace('/(api-key\s*[:=]\s*)\S+/i', '$1[masked]', $s);
     $s = (string)preg_replace('#(https?://)[^/@\s]+@#i', '$1[masked]@', $s);
     return substr($s, 0, 600);
 }
@@ -486,6 +487,77 @@ function v6_test_smtp(array $cfg, ?callable $transport = null, string $testTo = 
         return v6st_result('smtp', $checks, 'Could not reach the SMTP server: check smtp_host/port, that outbound ports 587/465 are not blocked by the host, and smtp_secure matches the port.', $cfg);
     } finally {
         if ($conn && method_exists($conn, 'close')) $conn->close();
+    }
+}
+
+
+/* -------------------------------------------------------------- Brevo API */
+
+/**
+ * Brevo HTTP API status/send test. Account lookup (GET /v3/account) proves
+ * the key works without sending; a message is sent only with a valid test
+ * recipient AND explicit send flag. Key is masked in all output.
+ */
+function v6_test_brevo(array $cfg, ?callable $http = null, string $testTo = '', bool $sendTest = false): array
+{
+    $checks = [];
+    $apiKey = trim((string)($cfg['brevo_api_key'] ?? ''));
+    $from = trim((string)($cfg['mail_from'] ?? ''));
+    $configOk = $apiKey !== '' && filter_var($from, FILTER_VALIDATE_EMAIL) !== false;
+    v6st_check($checks, 'config', $configOk,
+        $configOk
+            ? "mail_from=$from; " . v6st_masked_set($cfg, 'brevo_api_key') . '; transport=Brevo HTTPS API (SMTP ignored while key is set).'
+            : 'Set brevo_api_key (Brevo > Settings > SMTP & API > API keys, starts xkeysib-) and a valid mail_from verified sender in config.php.', $cfg);
+    if (!$configOk) {
+        return v6st_result('brevo', $checks, 'Brevo API is not configured. This is the recommended transport when hosting blocks outbound SMTP ports; otherwise SMTP/PHP mail() is used.', $cfg);
+    }
+    $transport = $http ?? static fn(string $m, string $u, array $h, array $o): array => v6st_http_transport($m, $u, $h, $o);
+    $headers = ['accept' => 'application/json', 'api-key' => $apiKey, 'content-type' => 'application/json'];
+    try {
+        $res = $transport('GET', 'https://api.brevo.com/v3/account', $headers,
+            ['body' => '', 'timeout' => v6st_timeout($cfg), 'max_bytes' => 262144]);
+        $status = (int)($res['status'] ?? 0);
+        $accountOk = $status >= 200 && $status < 300;
+        v6st_check($checks, 'account', $accountOk,
+            $accountOk ? "Brevo account lookup succeeded (HTTP $status); API key accepted."
+                       : "Brevo account lookup failed (HTTP $status): " . substr((string)($res['body'] ?? ''), 0, 300), $cfg);
+        if (!$accountOk) {
+            return v6st_result('brevo', $checks,
+                in_array($status, [401, 403], true)
+                    ? 'Brevo rejected the API key. Create a fresh API key (not an SMTP key) in Brevo > Settings > SMTP & API > API keys and update brevo_api_key in config.php.'
+                    : 'Brevo API account lookup failed. Check outbound HTTPS from the host and retry; SMTP settings are not used while brevo_api_key is set.', $cfg);
+        }
+        if ($testTo !== '' && $sendTest) {
+            if (!filter_var($testTo, FILTER_VALIDATE_EMAIL)) {
+                v6st_check($checks, 'send_test', false, 'Test recipient is not a valid email address; nothing sent.', $cfg);
+                return v6st_result('brevo', $checks, 'Enter a valid test recipient to send a Brevo test email.', $cfg);
+            }
+            $payload = [
+                'sender' => ['email' => $from],
+                'to' => [['email' => $testTo]],
+                'subject' => 'HankoSign Brevo API test',
+                'textContent' => 'This is a HankoSign service-test message sent via the Brevo HTTP API. No action needed.',
+            ];
+            $senderName = trim((string)($cfg['mail_from_name'] ?? ''));
+            if ($senderName !== '') $payload['sender']['name'] = $senderName;
+            $res = $transport('POST', 'https://api.brevo.com/v3/smtp/email', $headers,
+                ['body' => (string)json_encode($payload), 'timeout' => v6st_timeout($cfg), 'max_bytes' => 262144]);
+            $status = (int)($res['status'] ?? 0);
+            $sent = $status >= 200 && $status < 300;
+            v6st_check($checks, 'send_test', $sent,
+                $sent ? "Brevo accepted the test message for $testTo (HTTP $status)."
+                      : "Brevo refused the test message (HTTP $status): " . substr((string)($res['body'] ?? ''), 0, 300), $cfg);
+            if (!$sent) {
+                return v6st_result('brevo', $checks, 'Brevo key works but sending was refused: mail_from must be a verified sender or on an authenticated domain (SPF/DKIM) in Brevo, and the account must have sending credit.', $cfg);
+            }
+        } else {
+            v6st_check($checks, 'send_test', true,
+                'Not sent: sending needs a test recipient plus the explicit send flag.', $cfg);
+        }
+        return v6st_result('brevo', $checks, 'Brevo HTTP API is ready. While brevo_api_key is set, HankoSign sends over HTTPS and ignores SMTP, so blocked SMTP ports do not matter.', $cfg);
+    } catch (Throwable $ex) {
+        v6st_check($checks, 'account', false, 'Brevo API probe failed: ' . $ex->getMessage(), $cfg);
+        return v6st_result('brevo', $checks, 'Could not reach api.brevo.com over HTTPS. Check outbound HTTPS/DNS from the host; no SMTP fallback is attempted while brevo_api_key is set.', $cfg);
     }
 }
 
@@ -1249,6 +1321,10 @@ function v6_service_test_definitions(): array
             'inputs' => ['mail_from (mailbox on your domain)', 'smtp_host', 'smtp_port (587 tls / 465 ssl)',
                          'smtp_secure (tls|ssl)', 'smtp_user (full mailbox address)', 'smtp_pass',
                          'SPF/DKIM set in cPanel Email Deliverability']],
+        'brevo' => ['label' => 'Brevo HTTP API email',
+            'probe' => 'Account lookup proves the API key without sending. Sends only with a test recipient + explicit send tick. Recommended when hosting blocks outbound SMTP.',
+            'inputs' => ['brevo_api_key (API key, not SMTP key)', 'mail_from (verified Brevo sender / authenticated domain)',
+                         'Sender name in Settings (optional)', 'SPF/DKIM for the sending domain in Brevo']],
         's3' => ['label' => 'S3-compatible backup storage',
             'probe' => 'SigV4 HEAD/PUT/GET/DELETE of hankosign-test.txt under backup_prefix (cleaned up).',
             'inputs' => ['s3_endpoint (https)', 's3_bucket (private)', 's3_region', 's3_access_key',
@@ -1291,6 +1367,8 @@ function v6_service_tests_run(string $service, array $cfg, array $opts = []): ar
         'mysql' => v6_test_mysql($cfg, $opts['pdo_factory'] ?? null),
         'smtp' => v6_test_smtp($cfg, $opts['smtp_transport'] ?? null,
                       (string)($opts['test_to'] ?? ''), !empty($opts['send_test'])),
+        'brevo' => v6_test_brevo($cfg, $opts['brevo_http'] ?? $opts['http'] ?? null,
+                      (string)($opts['test_to'] ?? ''), !empty($opts['send_test'])),
         's3' => v6_test_s3($cfg, $opts['http'] ?? null),
         'webdav' => v6_test_webdav($cfg, $opts['http'] ?? null),
         'saml' => v6_test_saml($cfg, isset($opts['metadata_xml']) ? (string)$opts['metadata_xml'] : null),
@@ -1324,7 +1402,7 @@ function v6_service_tests_admin_html(array $results = []): string
 {
     $html = '<section class="service-tests"><h1>Service connection tests</h1>'
         . '<p>Each test checks the live config in config.php and reports what to fix. '
-        . 'Secrets are never shown. SMTP sends only if you enter a test recipient and tick the send box; '
+        . 'Secrets are never shown. Email transports are set in config.php: brevo_api_key (HTTPS API, recommended if SMTP ports are blocked) takes precedence over SMTP. SMTP/Brevo send only if you enter a test recipient and tick the send box; '
         . 'SMS and IDV tests never send or create sessions.</p>';
     foreach (v6_service_test_definitions() as $service => $def) {
         $html .= '<article class="card service-test" id="service-' . v6st_e($service) . '">'
@@ -1337,7 +1415,7 @@ function v6_service_tests_admin_html(array $results = []): string
         $html .= '</ul>'
             . '<form method="post" action="index.php?page=service_tests&amp;service=' . v6st_e($service) . '">'
             . v6st_csrf_field();
-        if ($service === 'smtp') {
+        if ($service === 'smtp' || $service === 'brevo') {
             $html .= '<label>Test recipient (optional) '
                 . '<input type="email" name="test_to" autocomplete="off"></label> '
                 . '<label><input type="checkbox" name="send_test" value="1"> '
