@@ -85,7 +85,10 @@ minutes to apply (PHP-FPM `user_ini.cache_ttl`).
    should see `index.php`, `api.php`, `cron.php`, `lib.php`,
    `v3_pages.php`, `api_gaps.php`, `guards.php`, `email_templates.php`,
    `seal.php`, `oidc.php`, `provider.php`, `icons.php`, `theme.css`,
-   `vendor/`, `storage/`, `config.sample.php`, `README-INSTALL.md`,
+   `fonts/` (bundled signature fonts — required for typed-signature
+   styles), `assets/` (bundled PDF.js document renderer, signing script,
+   field editor and recipient rows — required, no CDN is used),
+   `brand/` (logo and touch-icon assets), `vendor/`, `storage/`, `config.sample.php`, `README-INSTALL.md`,
    `NOTICE.md` — and the hidden `.htaccess` plus `storage/.htaccess`
    (cPanel File Manager: Settings -> **Show Hidden Files**; if the
    `.htaccess` files did not extract, re-upload them — they are what
@@ -111,7 +114,7 @@ minutes to apply (PHP-FPM `user_ini.cache_ttl`).
 Zero-config trial: skip MySQL/config; SQLite at `storage/app.sqlite`, no
 email sending, cron disabled. Fine for a look around, not for production.
 Upgrading from v1/v2/v3: back up DB + storage first, replace the PHP
-files, `theme.css`, `.htaccess` and `vendor/`, keep your `config.php`
+files, `theme.css`, `fonts/`, `assets/`, `brand/`, `.htaccess` and `vendor/`, keep your `config.php`
 (check `config.sample.php` for new keys) and `storage/`; new
 tables/columns are added automatically.
 

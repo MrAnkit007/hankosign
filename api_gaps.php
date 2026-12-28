@@ -266,14 +266,10 @@ function gap_saved_signature_put(array $user, $imageDataUrl): array
     $raw = base64_decode($m[2], true);
     if ($raw === false || $raw === '') return gap_err(400, 'The signature image could not be read.');
     if (strlen($raw) > 256 * 1024) return gap_err(413, 'The signature image is too large.');
-    $isPng = substr($raw, 0, 8) === "\x89PNG\r\n\x1a\n";
-    $isJpeg = substr($raw, 0, 2) === "\xFF\xD8" && substr($raw, -2) === "\xFF\xD9";
-    if ((!$isPng && !$isJpeg) || ($m[1] === 'png') !== $isPng) {
-        return gap_err(400, 'The signature image could not be read.');
-    }
-    $ext = $isPng ? 'png' : 'jpg';
-    $name = 'saved-sig-' . (int)$user['id'] . '-' . bin2hex(random_bytes(6)) . '.' . $ext;
-    if (file_put_contents(storage_dir() . '/' . $name, $raw) === false) {
+    [$png, $sigErr] = sig_image_normalise($raw);
+    if ($png === null) return gap_err(400, $sigErr);
+    $name = 'saved-sig-' . (int)$user['id'] . '-' . bin2hex(random_bytes(6)) . '.png';
+    if (file_put_contents(storage_dir() . '/' . $name, $png) === false) {
         return gap_err(500, 'Unable to save your signature.');
     }
     $old = $user['saved_sig_file'] ?? null;
@@ -290,7 +286,7 @@ function gap_saved_signature_delete(array $user): array
     if ($fresh && !empty($fresh['saved_sig_file'])) {
         @unlink(storage_dir() . '/' . basename((string)$fresh['saved_sig_file']));
     }
-    db()->prepare('UPDATE users SET saved_sig_file=NULL, saved_sig_text=NULL WHERE id=?')
+    db()->prepare('UPDATE users SET saved_sig_file=NULL, saved_sig_text=NULL, saved_sig_style=NULL WHERE id=?')
         ->execute([(int)$user['id']]);
     return ['status' => 204, 'body' => []];
 }
@@ -617,6 +613,7 @@ function gap_api_keys_ensure_schema(): void
     gap_ensure_column('api_keys', 'scope', "VARCHAR(16) NOT NULL DEFAULT 'write'");
     gap_ensure_column('api_keys', 'expires_at', 'VARCHAR(32) NULL');
     gap_ensure_column('api_keys', 'revoked_at', 'VARCHAR(32) NULL');
+    gap_ensure_column('api_keys', 'rate_limit_per_10min', 'INT NULL');
 }
 
 function gap_api_key_view(array $k): array
@@ -624,7 +621,8 @@ function gap_api_key_view(array $k): array
     return ['id' => (int)$k['id'], 'name' => $k['name'], 'prefix' => $k['prefix'],
         'scope' => $k['scope'] ?? 'write', 'expiresAt' => $k['expires_at'] ?? null,
         'revokedAt' => $k['revoked_at'] ?? null, 'createdAt' => $k['created_at'],
-        'lastUsedAt' => $k['last_used_at'] ?? null, 'userId' => (int)$k['user_id']];
+        'lastUsedAt' => $k['last_used_at'] ?? null, 'userId' => (int)$k['user_id'],
+        'rateLimitPer10Min' => isset($k['rate_limit_per_10min']) && $k['rate_limit_per_10min'] !== null ? (int)$k['rate_limit_per_10min'] : null];
 }
 
 /** GET /api/admin/api-keys. Caller: admin session. Secrets never listed. */
@@ -637,7 +635,7 @@ function gap_api_keys_list($actor = null): array
 }
 
 /**
- * POST /api/admin/api-keys {name, scope: read|write, expiresInDays: 30|90|365|null}.
+ * POST /api/admin/api-keys {name, scope: read|write|admin, expiresInDays: 30|90|365|null}.
  * Caller: admin session. The plaintext key is returned once, here only.
  */
 function gap_api_keys_create(array $actor, array $input): array
@@ -648,15 +646,19 @@ function gap_api_keys_create(array $actor, array $input): array
     $name = is_string($input['name'] ?? null) ? trim(preg_replace('/[\x00-\x1F\x7F]/', '', $input['name'])) : '';
     $scope = $input['scope'] ?? null;
     $days = $input['expiresInDays'] ?? null;
-    if ($name === '' || mb_strlen($name) > 80 || !in_array($scope, ['read', 'write'], true)
+    if ($name === '' || mb_strlen($name) > 80 || !in_array($scope, ['read', 'write', 'admin'], true)
         || !($days === null || $days === 'never' || in_array($days, [30, 90, 365], true))) {
-        return gap_err(400, 'Give the key a name of up to 80 characters, read or write access, and an expiry of 30, 90 or 365 days or none.');
+        return gap_err(400, 'Give the key a name of up to 80 characters, read, write or admin access, and an expiry of 30, 90 or 365 days or none.');
+    }
+    $rate = $input['rateLimitPer10Min'] ?? null;
+    if ($rate !== null && (!is_int($rate) || $rate < 1 || $rate > 100000)) {
+        return gap_err(400, 'Rate limit must be between 1 and 100000 requests per 10 minutes, or blank for the site default.');
     }
     $key = 'sk_' . bin2hex(random_bytes(24));
     $expiresAt = is_int($days) ? gmdate('Y-m-d H:i:s', time() + $days * 86400) : null;
-    db()->prepare('INSERT INTO api_keys (user_id,name,prefix,key_hash,webhook_url,webhook_secret,created_at,scope,expires_at)
-        VALUES (?,?,?,?,NULL,NULL,?,?,?)')
-        ->execute([(int)($actor['id'] ?? 0), $name, substr($key, 0, 11), hash('sha256', $key), now(), $scope, $expiresAt]);
+    db()->prepare('INSERT INTO api_keys (user_id,name,prefix,key_hash,webhook_url,webhook_secret,created_at,scope,expires_at,rate_limit_per_10min)
+        VALUES (?,?,?,?,NULL,NULL,?,?,?,?,?)')
+        ->execute([(int)($actor['id'] ?? 0), $name, substr($key, 0, 11), hash('sha256', $key), now(), $scope, $expiresAt, $rate]);
     $id = (int)db()->lastInsertId();
     system_audit('api_key_created', $name . ' (' . $scope . ')', gap_actor_email($actor));
     $st = db()->prepare('SELECT * FROM api_keys WHERE id=?');
@@ -674,12 +676,11 @@ function gap_api_keys_revoke(array $actor, int $keyId): array
     $st->execute([$keyId]);
     $row = $st->fetch();
     if (!$row) return gap_err(404, 'That key no longer exists.');
-    if (empty($row['revoked_at'])) {
-        db()->prepare('UPDATE api_keys SET revoked_at=? WHERE id=?')->execute([now(), $keyId]);
-        system_audit('api_key_revoked', (string)$row['name'], gap_actor_email($actor));
-        $st->execute([$keyId]);
-        $row = $st->fetch();
-    }
+    // active/expired -> revoked (stamp); already-revoked is an idempotent
+    // no-op success, as before.
+    sm_api_key_revoke(db(), $keyId, gap_actor_email($actor) ?? '', ['mode' => 'stamp']);
+    $st->execute([$keyId]);
+    $row = $st->fetch();
     return gap_ok(['key' => gap_api_key_view($row)]);
 }
 
@@ -697,16 +698,20 @@ function gap_api_key_authenticate(string $presented, string $neededScope): array
     $st = db()->prepare('SELECT * FROM api_keys WHERE key_hash=?');
     $st->execute([hash('sha256', $presented)]);
     $key = $st->fetch();
-    if (!$key || !hash_equals((string)$key['key_hash'], hash('sha256', $presented))
-        || !empty($key['revoked_at'])
-        || (!empty($key['expires_at']) && $key['expires_at'] < now())) {
+    if (!$key || !hash_equals((string)$key['key_hash'], hash('sha256', $presented))) {
+        return gap_err(401, 'Send a valid API key as "Authorization: Bearer <key>".');
+    }
+    // State machine: use requires active (revoked/expired are 401 and
+    // indistinguishable, as before) plus the scope check (403).
+    $guard = sm_api_key_guard($key, 'use', '', $neededScope);
+    if (!$guard['ok'] && ($guard['code'] ?? '') !== 'SM_API_KEY_SCOPE') {
         return gap_err(401, 'Send a valid API key as "Authorization: Bearer <key>".');
     }
     $user = gap_user_by_id((int)$key['user_id']);
     if (!$user || !empty($user['disabled'])) return gap_err(401, 'Send a valid API key as "Authorization: Bearer <key>".');
     $scope = $key['scope'] ?? 'write';
-    if (!in_array($scope, ['read', 'write'], true)) $scope = 'read'; // unknown scope = least privilege
-    if ($neededScope === 'write' && $scope !== 'write') {
+    if (!in_array($scope, ['read', 'write', 'admin'], true)) $scope = 'read'; // unknown scope = least privilege
+    if (!$guard['ok']) {
         return gap_err(403, 'This key is read-only. Use a key with write access.');
     }
     $key['scope'] = $scope;
@@ -877,7 +882,7 @@ function gap_org_settings_put(array $actor, array $input): array
     $fieldErrors = [];
     $ignored = [];
     $changes = [];
-    $known = ['organizationName', 'brandColor', 'supportAddress', 'senderAddress',
+    $known = ['organizationName', 'brandColor', 'accentColor', 'supportAddress', 'senderAddress',
         'senderName', 'retentionDays', 'signupMode', 'allowSignup',
         'consentDisclosure', 'privacyUrl', 'termsUrl'];
     foreach (array_keys($input) as $k) if (!in_array($k, $known, true)) $ignored[] = $k;
@@ -891,6 +896,11 @@ function gap_org_settings_put(array $actor, array $input): array
         $v = is_string($input['brandColor']) ? trim($input['brandColor']) : '';
         if (!preg_match('/^#[0-9a-fA-F]{6}$/', $v)) $fieldErrors['brandColor'] = 'Enter a color as six letters and digits, such as #1a73e8';
         else $changes['brand_color'] = $v;
+    }
+    if (array_key_exists('accentColor', $input) && $input['accentColor'] !== null) {
+        $v = is_string($input['accentColor']) ? trim($input['accentColor']) : '';
+        if ($v !== '' && !preg_match('/^#[0-9a-fA-F]{6}$/', $v)) $fieldErrors['accentColor'] = 'Enter a color as six letters and digits, such as #1a73e8';
+        else $changes['brand_accent'] = $v;
     }
     foreach (['supportAddress' => 'support_email', 'senderAddress' => 'sender_address'] as $in => $key) {
         if (array_key_exists($in, $input)) {
@@ -943,6 +953,7 @@ function gap_org_settings_put(array $actor, array $input): array
     return gap_ok(['settings' => [
         'organizationName' => org_name(),
         'brandColor' => brand_color(),
+        'accentColor' => setting('brand_accent') ?: null,
         'supportAddress' => setting('support_email') ?: null,
         'senderAddress' => setting('sender_address') ?: null,
         'senderName' => setting('sender_name') ?: null,
@@ -1206,7 +1217,7 @@ function gap_webhook_endpoint_create(array $actor, array $input): array
             isset($input['description']) ? trim((string)$input['description']) : null,
             array_key_exists('enabled', $input) && !$input['enabled'] ? 0 : 1, v6_secret_store_value($secret), now()]);
     $row = gap_webhook_endpoint_row((int)db()->lastInsertId());
-    system_audit('webhook_endpoint_created', $row['url'], gap_actor_email($actor));
+    system_audit('webhook_endpoint_created', webhook_url_label((string)$row['url']), gap_actor_email($actor));
     return gap_ok(['endpoint' => gap_webhook_endpoint_view($row), 'secret' => $secret,
         'note' => 'Secret shown once. Dispatch wiring required (see list note).'], 201);
 }
@@ -1226,7 +1237,7 @@ function gap_webhook_endpoint_patch(array $actor, int $id, array $input): array
     $enabled = array_key_exists('enabled', $input) ? ($input['enabled'] ? 1 : 0) : (int)$row['enabled'];
     db()->prepare('UPDATE gap_webhook_endpoints SET url=?,events_json=?,description=?,enabled=? WHERE id=?')
         ->execute([$url, $events, $desc, $enabled, $id]);
-    system_audit('webhook_endpoint_updated', $url, gap_actor_email($actor));
+    system_audit('webhook_endpoint_updated', webhook_url_label((string)$url), gap_actor_email($actor));
     return gap_ok(['endpoint' => gap_webhook_endpoint_view(gap_webhook_endpoint_row($id))]);
 }
 
@@ -1238,7 +1249,7 @@ function gap_webhook_endpoint_delete(array $actor, int $id): array
     $row = gap_webhook_endpoint_row($id);
     if (!$row) return gap_err(404, 'That endpoint does not exist.');
     db()->prepare('DELETE FROM gap_webhook_endpoints WHERE id=?')->execute([$id]);
-    system_audit('webhook_endpoint_deleted', $row['url'], gap_actor_email($actor));
+    system_audit('webhook_endpoint_deleted', webhook_url_label((string)$row['url']), gap_actor_email($actor));
     return gap_ok(['deleted' => true]);
 }
 
@@ -1252,7 +1263,7 @@ function gap_webhook_endpoint_rotate(array $actor, int $id): array
     $secret = 'whsec_' . bin2hex(random_bytes(24));
     db()->prepare('UPDATE gap_webhook_endpoints SET prev_secret=secret, prev_secret_expires=?, secret=? WHERE id=?')
         ->execute([gmdate('Y-m-d H:i:s', time() + 86400), v6_secret_store_value($secret), $id]);
-    system_audit('webhook_secret_rotated', $row['url'], gap_actor_email($actor));
+    system_audit('webhook_secret_rotated', webhook_url_label((string)$row['url']), gap_actor_email($actor));
     return gap_ok(['endpoint' => gap_webhook_endpoint_view(gap_webhook_endpoint_row($id)),
         'secret' => $secret, 'note' => 'New secret shown once; the old one is recorded for a 1-day grace period.']);
 }
@@ -1277,7 +1288,7 @@ function gap_webhook_endpoint_test(array $actor, int $id): array
     if (!$row) return gap_err(404, 'That endpoint does not exist.');
     if (empty($row['enabled'])) return gap_err(409, 'Turn the endpoint on first.');
     if ($msg = gap_webhook_url_error($row['url'])) return gap_err(400, $msg); // re-check: DNS may have moved
-    $payload = json_encode(['event' => 'webhook.test', 'at' => now()]);
+    $payload = json_encode(['event_id' => 'evt_' . bin2hex(random_bytes(16)), 'event' => 'webhook.test', 'at' => now()]);
     db()->prepare('INSERT INTO webhook_deliveries (envelope_id,url,event,payload,secret,status,created_at,endpoint_id)
         VALUES (NULL,?,?,?,?,?,?,?)')
         ->execute([$row['url'], 'webhook.test', $payload, v6_secret_store_value($row['secret']), 'pending', now(), $id]);
@@ -1299,8 +1310,13 @@ function gap_webhook_delivery_resend(int $deliveryId, $actor = null): array
     $delivery = $st->fetch();
     if (!$delivery) return gap_err(409, 'That delivery does not exist, or is being sent right now.');
     if ($msg = gap_webhook_url_error($delivery['url'])) return gap_err(400, $msg);
-    db()->prepare("UPDATE webhook_deliveries SET status='pending', attempts=0, next_retry_at=NULL, last_error=NULL, delivered_at=NULL WHERE id=?")
-        ->execute([$deliveryId]);
+    // delivered/failed/dead (or still pending) -> pending, attempts reset.
+    $rr = sm_webhook_transition(db(), $deliveryId, 'pending',
+        gap_actor_email($actor) ?? 'admin', '',
+        ['action' => 'webhook_resend',
+         'extra_set' => ['attempts' => 0, 'next_retry_at' => null,
+                         'last_error' => null, 'delivered_at' => null]]);
+    if (!$rr['ok']) return gap_err(409, 'That delivery does not exist, or is being sent right now.');
     $ok = webhook_attempt($deliveryId);
     return gap_ok(['queued' => true, 'delivered' => $ok,
         'note' => $ok ? 'Resent now.' : 'Resend attempted now; further retries run via cron.php.']);
@@ -1440,14 +1456,20 @@ function gap_envelope_deadline(array $actor, int $envelopeId, $expiresInDays): a
         return gap_err(409, 'Only an envelope out for signature can get a new deadline.');
     }
     $expiresAt = gmdate('Y-m-d H:i:s', time() + $expiresInDays * 86400);
-    $st = db()->prepare("UPDATE envelopes SET status='sent', deadline_days=?, expires_at=? WHERE id=? AND status IN ('sent','expired')");
-    $st->execute([$expiresInDays, $expiresAt, $envelopeId]);
-    if ($st->rowCount() !== 1) return gap_err(409, 'Only an envelope out for signature can get a new deadline.');
+    // sent -> sent (new deadline) or expired -> sent (documented revival
+    // exception; the only route back from expired).
+    $st = sm_envelope_transition(db(), $envelopeId, 'sent',
+        gap_actor_email($actor) ?? 'sender',
+        $expiresInDays . ' days by ' . (gap_actor_email($actor) ?? 'sender'),
+        ['action' => 'deadline', 'audit_event' => 'deadline_changed', 'via' => 'deadline',
+         'expected_from' => ['sent', 'expired'],
+         'extra_set' => ['deadline_days' => $expiresInDays, 'expires_at' => $expiresAt]]);
+    if (!$st['ok']) return gap_err(409, 'Only an envelope out for signature can get a new deadline.');
     // Reviving an expired envelope must also revive its signing links.
     $tokenExp = gmdate('Y-m-d H:i:s', time() + (int)cfg()['token_days'] * 86400);
     db()->prepare("UPDATE signers SET token_expires=? WHERE envelope_id=? AND status='pending' AND token_hash IS NOT NULL AND (token_expires IS NULL OR token_expires<?)")
         ->execute([min($tokenExp, $expiresAt), $envelopeId, now()]);
-    audit($envelopeId, 'deadline_changed', $expiresInDays . ' days by ' . (gap_actor_email($actor) ?? 'sender'));
+    if ($env['status'] === 'expired') webhook_notify(get_envelope($envelopeId), 'envelope.sent');
     return gap_ok(['envelopeId' => $envelopeId, 'expiresAt' => $expiresAt,
         'expiresAtLabel' => $expiresAt . ' UTC', 'status' => 'sent']);
 }
@@ -1467,11 +1489,11 @@ function gap_envelope_void(array $actor, int $envelopeId, $reason = null, bool $
     if (!$env) return gap_err(404, 'Envelope not found.');
     if ($err = gap_require_envelope_access($actor, $env)) return $err;
     if ($env['status'] !== 'sent') return gap_err(409, 'Only sent envelopes can be voided.');
-    $st = db()->prepare("UPDATE envelopes SET status='voided' WHERE id=? AND status='sent'");
-    $st->execute([$envelopeId]);
-    if ($st->rowCount() !== 1) return gap_err(409, 'Only sent envelopes can be voided.');
-    audit($envelopeId, 'voided', (gap_actor_email($actor) ?? 'sender')
-        . ($reason ? ': ' . $reason : ''));
+    $st = sm_envelope_transition(db(), $envelopeId, 'voided',
+        gap_actor_email($actor) ?? 'sender',
+        (gap_actor_email($actor) ?? 'sender') . ($reason ? ': ' . $reason : ''),
+        ['action' => 'void', 'expected_from' => 'sent']);
+    if (!$st['ok']) return gap_err(409, 'Only sent envelopes can be voided.');
     if ($notifySigners) {
         foreach (get_signers($envelopeId) as $s) {
             if ($s['status'] === 'pending') {
@@ -1542,7 +1564,11 @@ function gap_signing_consent(string $token, $agreed, bool $identityGatesPassed):
     $signer = gap_signer_by_token($token);
     if ($err = gap_signing_gate($signer, $identityGatesPassed)) return $err;
     if (empty($signer['consent_at'])) {
-        db()->prepare('UPDATE signers SET consent_at=? WHERE id=?')->execute([now(), (int)$signer['id']]);
+        // Consent is orthogonal metadata on a pending signer (no status
+        // change); the transition guard still rejects signed/declined.
+        sm_signer_transition(db(), (int)$signer['id'], 'pending', (string)$signer['email'], '',
+            ['action' => 'consent', 'audit_event' => false,
+             'extra_set' => ['consent_at' => now()]]);
         audit((int)$signer['envelope_id'], 'consent',
             $signer['name'] . ' <' . $signer['email'] . '> agreed to electronic records');
         $signer['consent_at'] = now();
@@ -1566,11 +1592,14 @@ function gap_signing_approve(string $token, array $input, bool $identityGatesPas
         return gap_err(400, 'Only an approver can approve. Signers submit a signature instead.');
     }
     $envId = (int)$signer['envelope_id'];
-    $st = db()->prepare("UPDATE signers SET status='signed', signed_at=?, ip=?, ua=?,
-        sig_type='approved', sig_text=?, consent_at=COALESCE(consent_at,?) WHERE id=? AND status='pending'");
-    $st->execute([now(), ip(), ua(), $signer['name'], now(), (int)$signer['id']]);
-    if ($st->rowCount() !== 1) return gap_err(409, 'You\'ve already signed.', ['state' => 'already-signed']);
+    $st = sm_signer_transition(db(), (int)$signer['id'], 'approved', (string)$signer['email'], '',
+        ['action' => 'approve', 'audit_event' => false, 'check_group' => true,
+         'extra_set' => ['signed_at' => now(), 'ip' => ip(), 'ua' => ua(),
+                         'sig_type' => 'approved', 'sig_text' => $signer['name'],
+                         'consent_at' => $signer['consent_at'] ?? now()]]);
+    if (!$st['ok']) return gap_err(409, 'You\'ve already signed.', ['state' => 'already-signed']);
     audit($envId, 'approved', $signer['name'] . ' <' . $signer['email'] . '> (approver, group ' . $signer['ord'] . ')');
+    webhook_notify(get_envelope($envId), 'envelope.signed');
     $completed = maybe_complete($envId);
     return gap_ok(['approved' => true, 'envelopeId' => $envId,
         'envelopeStatus' => $completed ? 'completed' : get_envelope($envId)['status']]);

@@ -111,12 +111,45 @@ DirectoryIndex index.php
     </IfModule>
 </FilesMatch>
 
+# --- Compression (only where mod_deflate is present) ---------------------
+# Text assets only. Already-compressed formats (images, woff2, PDF, zip)
+# are excluded: re-gzipping them wastes CPU and can grow the response.
+# PHP/HTML output is compressed too; Cache-Control below still forbids
+# storing PHP responses, compression does not change that.
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml application/xml text/xml
+    <IfModule mod_setenvif.c>
+        SetEnvIfNoCase Request_URI "\.(?:gif|jpe?g|png|webp|woff2?|pdf|zip|gz)$" no-gzip dont-vary
+    </IfModule>
+</IfModule>
+
+# Static assets (stylesheets, fonts, images): public code/branding, no
+# user data. One week; filenames are not versioned, so do not use
+# "immutable" here. theme.css keeps its shorter cache in the block below
+# (it changes most often and that block comes later, so it wins).
+<FilesMatch "\.(css|woff2|woff|ttf|png|jpe?g|gif|webp|svg|ico)$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "public, max-age=604800"
+        Header set X-Content-Type-Options "nosniff"
+    </IfModule>
+</FilesMatch>
+
 # The stylesheet is public and static; allow a short cache.
 <FilesMatch "^theme\.css$">
     <IfModule mod_headers.c>
         Header set Cache-Control "public, max-age=3600"
         Header set X-Content-Type-Options "nosniff"
         Header set Referrer-Policy "no-referrer"
+    </IfModule>
+</FilesMatch>
+
+# Bundled static assets (PDF.js renderer + signer script): public code,
+# no user data. Long cache is safe because updates ship as new files
+# with the app; directory listing stays off via Options -Indexes above.
+<FilesMatch "\.(js|bcmap|pfb)$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "public, max-age=604800"
+        Header set X-Content-Type-Options "nosniff"
     </IfModule>
 </FilesMatch>
 
