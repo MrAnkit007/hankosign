@@ -303,7 +303,7 @@ function sd_cas_transition(PDO $pdo, string $table, string $idColumn, $id, strin
     // created_by, token_hash...) which defeats the whitelist entirely.
     $allowed = [
         'envelopes' => ['status', ['completed_at','deleted_at','delete_after','expires_at','deadline_days','reminder_days','signed_name','signed_sha256','cert_name','cert_sha256']],
-        'signers' => ['status', ['signed_at','viewed_at','consent_at','decline_reason','token_hash','token_expires','ip','ua','sig_type','sig_text','sig_file','meaning','last_reminded_at']],
+        'signers' => ['status', ['signed_at','viewed_at','consent_at','decline_reason','token_hash','token_expires','ip','ua','sig_type','sig_text','sig_file','sig_style','meaning','last_reminded_at']],
         'webhook_deliveries' => ['status', ['attempts','next_retry_at','last_error','delivered_at']],
         'users' => ['role', ['disabled','failed_logins','locked_until','closure_requested_at']],
         'provider_sessions' => ['state', ['secret_data','evidence','completed_at']],

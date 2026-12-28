@@ -13,13 +13,14 @@ declare(strict_types=1);
  *
  * Each function takes an associative array and returns:
  *   ['subject' => string, 'body' => string]            (plain text)
- * plus 'reply_to' where the original sets one. Wire with the existing
- * transport, e.g.:
- *   $m = email_tpl_decline_notification([...]);
- *   send_mail($ownerEmail, $m['subject'], $m['body']);
- * Note send_mail() in lib.php has no reply-to/html/attachment support
- * yet, so 'reply_to' is returned for when it gains it; until then the
- * address is also named in the body where it matters.
+ * plus 'html' => string on the signer-facing templates (invitation,
+ * reminder, completion) and 'reply_to' where the original sets one.
+ * Wire with the existing transport, e.g.:
+ *   $m = email_tpl_signing_invitation([...]);
+ *   send_mail($to, $m['subject'], $m['body'],
+ *       ['html' => $m['html'] ?? null, 'reply_to' => $m['reply_to'] ?? null]);
+ * send_mail() sends multipart/alternative when 'html' is given; the
+ * plain-text part always carries the full message on its own.
  *
  * Injection safety: bodies are plain text (send_mail sends
  * text/plain), so there is no HTML to inject into here; a caller that
@@ -103,7 +104,7 @@ function email_tpl_product(array $in): string
         return $p;
     }
     $p = function_exists('org_name') ? email_tpl_line(org_name()) : '';
-    return $p !== '' ? $p : 'HankoSign';
+    return $p !== '' ? $p : 'Document signing';
 }
 
 function email_tpl_name(array $in, string $key): string
@@ -125,6 +126,9 @@ function email_tpl_footer(array $in): string
         }
     }
     $support = email_tpl_email($in['support_email'] ?? '');
+    if ($support === '' && function_exists('setting')) {
+        $support = email_tpl_email(setting('support_email'));
+    }
     if ($support !== '') {
         $lines[] = '';
         $lines[] = 'Questions? Contact ' . $support . '.';
@@ -134,13 +138,138 @@ function email_tpl_footer(array $in): string
     return "\n" . implode("\n", $lines) . "\n";
 }
 
-function email_tpl_msg(array $in, string $subject, array $bodyLines, bool $footer = true): array
+function email_tpl_msg(array $in, string $subject, array $bodyLines, bool $footer = true, ?string $html = null): array
 {
     $body = implode("\n", $bodyLines) . "\n";
     if ($footer) {
         $body .= email_tpl_footer($in);
     }
-    return ['subject' => email_tpl_clean_subject($subject), 'body' => $body];
+    $m = ['subject' => email_tpl_clean_subject($subject), 'body' => $body];
+    if ($html !== null && trim($html) !== '') {
+        $m['html'] = $html;
+    }
+    return $m;
+}
+
+/** Escape a value for the HTML part. */
+function email_tpl_e($v): string
+{
+    return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function email_tpl_brand(array $in): string
+{
+    $c = trim((string) ($in['brand_color'] ?? ''));
+    return preg_match('/^#[0-9a-fA-F]{6}$/', $c) ? strtolower($c) : '#c82027';
+}
+
+/** Readable text colour on the brand colour (white unless it would
+ *  fail WCAG AA 4.5:1, then near-black). Mirrors the web preview. */
+function email_tpl_on_brand(string $brand): string
+{
+    if (!preg_match('/^#[0-9a-fA-F]{6}$/', $brand)) return '#ffffff';
+    $lin = static function (int $v): float {
+        $c = $v / 255;
+        return $c <= 0.03928 ? $c / 12.92 : pow(($c + 0.055) / 1.055, 2.4);
+    };
+    $lum = 0.2126 * $lin(hexdec(substr($brand, 1, 2)))
+         + 0.7152 * $lin(hexdec(substr($brand, 3, 2)))
+         + 0.0722 * $lin(hexdec(substr($brand, 5, 2)));
+    return (1.05 / ($lum + 0.05)) >= 4.5 ? '#ffffff' : '#1f1b16';
+}
+
+/** Email header logo from settings: full wordmark on its own when the
+ *  admin chose it, else logo mark + organisation name. White tile so
+ *  opaque logos stay legible on the brand band. */
+function email_tpl_header_logo(string $product): string
+{
+    if (!function_exists('setting') || !function_exists('app_url')) {
+        return email_tpl_e($product);
+    }
+    if (setting('header_logo_mode') === 'wordmark' && setting('logo_wordmark_name') !== '') {
+        return '<img src="' . email_tpl_e(app_url() . '/index.php?page=logo_wordmark')
+            . '" alt="' . email_tpl_e($product)
+            . '" height="36" style="vertical-align:middle;background:#ffffff;border-radius:6px;padding:2px 6px;">';
+    }
+    $img = setting('logo_name') !== ''
+        ? '<img src="' . email_tpl_e(app_url() . '/index.php?page=logo')
+          . '" alt="" height="32" style="vertical-align:middle;margin-right:10px;background:#ffffff;border-radius:6px;padding:2px;">'
+        : '';
+    return $img . email_tpl_e($product);
+}
+
+/**
+ * Branded HTML alternative part, comparable to the large platforms'
+ * invite/completion mail: product band, heading, short paragraphs,
+ * optional personal message from the sender, one primary button,
+ * detail lines, legal footer. Table layout + inline styles only (mail
+ * clients), every interpolated value escaped, URLs re-validated.
+ * $paras and $details are plain strings; $message is multi-line plain
+ * text from the sender.
+ */
+function email_tpl_html(array $in, string $heading, array $paras, string $ctaLabel, string $ctaUrl, array $details = [], string $message = '', string $messageFrom = ''): string
+{
+    $product = email_tpl_product($in);
+    $brand = email_tpl_brand($in);
+    $url = email_tpl_url($ctaUrl);
+    $h = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        . '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        . '<title>' . email_tpl_e($heading) . '</title></head>'
+        . '<body style="margin:0;padding:0;background:#f4f6f8;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c2733;">'
+        . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6f8;padding:24px 12px;"><tr><td align="center">'
+        . '<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #dfe6ee;border-radius:8px;overflow:hidden;">'
+        . '<tr><td style="background:' . $brand . ';padding:16px 28px;color:' . email_tpl_on_brand($brand) . ';font-size:18px;font-weight:600;">'
+        . email_tpl_header_logo($product)
+        . '</td></tr>'
+        . '<tr><td style="padding:28px;">'
+        . '<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#16283f;">' . email_tpl_e($heading) . '</h1>';
+    foreach ($paras as $para) {
+        if (trim((string) $para) === '') continue;
+        $h .= '<p style="margin:0 0 14px;font-size:15px;line-height:1.55;">' . email_tpl_e($para) . '</p>';
+    }
+    $msg = trim(str_replace(["\r\n", "\r"], "\n", $message));
+    if ($msg !== '') {
+        $h .= '<div style="border-left:3px solid ' . $brand . ';background:#f7f9fb;padding:12px 16px;margin:0 0 18px;">'
+            . ($messageFrom !== '' ? '<p style="margin:0 0 6px;font-size:13px;color:#50617a;">Message from ' . email_tpl_e($messageFrom) . ':</p>' : '')
+            . '<p style="margin:0;font-size:15px;line-height:1.55;">'
+            . str_replace("\n", '<br>', email_tpl_e(substr($msg, 0, 5000))) . '</p></div>';
+    }
+    if ($url !== '' && trim($ctaLabel) !== '') {
+        $h .= '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 18px;"><tr>'
+            . '<td style="background:' . $brand . ';border-radius:6px;">'
+            . '<a href="' . email_tpl_e($url) . '" style="display:inline-block;padding:13px 28px;color:' . email_tpl_on_brand($brand) . ';font-size:16px;font-weight:600;text-decoration:none;">'
+            . email_tpl_e($ctaLabel) . '</a></td></tr></table>'
+            . '<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#50617a;">If the button does not work, copy this link into your browser:<br>'
+            . '<a href="' . email_tpl_e($url) . '" style="color:#4a5fc1;word-break:break-all;">' . email_tpl_e($url) . '</a></p>';
+    }
+    foreach ($details as $d) {
+        if (trim((string) $d) === '') continue;
+        $h .= '<p style="margin:0 0 8px;font-size:14px;line-height:1.5;color:#333f52;">' . email_tpl_e($d) . '</p>';
+    }
+    $foot = [];
+    foreach (['terms_url' => 'Terms of Service', 'privacy_url' => 'Privacy Policy', 'contact_url' => 'Contact'] as $k => $label) {
+        $u = email_tpl_url($in[$k] ?? '');
+        if ($u !== '') $foot[] = '<a href="' . email_tpl_e($u) . '" style="color:#50617a;">' . $label . '</a>';
+    }
+    $support = email_tpl_email($in['support_email'] ?? '');
+    if ($support === '' && function_exists('setting')) {
+        $support = email_tpl_email(setting('support_email'));
+    }
+    $h .= '</td></tr><tr><td style="padding:16px 28px;border-top:1px solid #dfe6ee;font-size:12px;line-height:1.6;color:#50617a;">'
+        . ($support !== '' ? 'Questions? Contact ' . email_tpl_e($support) . '.<br>' : '')
+        . ($foot ? implode(' &middot; ', $foot) . '<br>' : '')
+        . 'Sent by ' . email_tpl_e($product) . '.</td></tr>'
+        . '</table></td></tr></table></body></html>';
+    return $h;
+}
+
+/** Personal message block for the plain-text part (indented, cannot forge lines). */
+function email_tpl_message_lines(array $in): array
+{
+    $msg = email_tpl_block($in['message'] ?? '');
+    if ($msg === '') return [];
+    $from = email_tpl_line($in['sender_name'] ?? '');
+    return ['', ($from !== '' ? 'Message from ' . $from . ':' : 'Message from the sender:'), $msg];
 }
 
 /** Shared-address subject prefix, as subjectForSigner() in the original. */
@@ -293,10 +422,11 @@ function email_tpl_signing_invitation(array $in): array
         'Hi ' . email_tpl_name($in, 'signer_name') . ',',
         '',
         "$sender has asked you to $verb \"$title\" through $p.",
-        '',
-        ($approver ? 'Review and approve or reject the document' : 'Review and sign the document') . ' here:',
-        email_tpl_url($in['signing_url'] ?? ''),
     ];
+    $lines = array_merge($lines, email_tpl_message_lines($in));
+    $lines[] = '';
+    $lines[] = ($approver ? 'Review and approve or reject the document' : 'Review and sign the document') . ' here:';
+    $lines[] = email_tpl_url($in['signing_url'] ?? '');
     if (!empty($in['shared_address'])) {
         $lines[] = '';
         $lines[] = 'This link is for ' . email_tpl_name($in, 'signer_name')
@@ -315,8 +445,22 @@ function email_tpl_signing_invitation(array $in): array
     }
     $lines[] = '';
     $lines[] = "You do not need a $p account to $verb.";
-    $subject = ($approver ? 'Please approve: ' : 'Please sign: ') . $title;
-    return email_tpl_msg($in, email_tpl_for_signer($subject, $in), $lines);
+    $custom = email_tpl_line($in['subject'] ?? '');
+    $subject = $custom !== '' ? $custom : (($approver ? 'Please approve: ' : 'Please sign: ') . $title);
+    $details = [];
+    if (!empty($in['access_code_required'])) $details[] = 'You will also need the access code the sender gave you separately.';
+    if (!empty($in['expires_on'])) $details[] = 'This request expires on ' . email_tpl_line($in['expires_on']) . '.';
+    elseif (!empty($in['link_days'])) $details[] = 'The link expires in ' . max(1, min(365, (int) $in['link_days'])) . ' days.';
+    $details[] = "You do not need a $p account to $verb.";
+    $html = email_tpl_html($in,
+        $approver ? 'Please approve this document' : 'Please sign this document',
+        ['Hi ' . email_tpl_name($in, 'signer_name') . ',',
+         "$sender has asked you to $verb \"$title\" through $p."],
+        $approver ? 'Review and approve' : 'Review and sign',
+        (string) ($in['signing_url'] ?? ''),
+        $details,
+        (string) ($in['message'] ?? ''), $sender);
+    return email_tpl_msg($in, email_tpl_for_signer($subject, $in), $lines, true, $html);
 }
 
 /**
@@ -366,14 +510,19 @@ function email_tpl_reminder(array $in): array
         $automatic
             ? "$sender is still waiting for your $noun on \"$title\", sent through $p."
             : "$sender sent you a reminder to $verb \"$title\" through $p.",
-        '',
-        $linkText . ' here:',
-        email_tpl_url($in['signing_url'] ?? ''),
     ];
+    $lines = array_merge($lines, email_tpl_message_lines($in));
+    $lines[] = '';
+    $lines[] = $linkText . ' here:';
+    $lines[] = email_tpl_url($in['signing_url'] ?? '');
     if (!empty($in['shared_address'])) {
         $lines[] = '';
         $lines[] = 'This link is for ' . email_tpl_name($in, 'signer_name')
             . ' only. Anyone else who shares this email address gets their own link.';
+    }
+    if (!empty($in['access_code_required'])) {
+        $lines[] = '';
+        $lines[] = 'You will also need the access code the sender gave you separately.';
     }
     if (!empty($in['expires_on'])) {
         $lines[] = '';
@@ -382,7 +531,24 @@ function email_tpl_reminder(array $in): array
     $lines[] = '';
     $lines[] = "You do not need a $p account to $verb.";
     $lines[] = 'If you receive a newer invitation or reminder link, use the newest one.';
-    return email_tpl_msg($in, email_tpl_for_signer($subject, $in), $lines);
+    $custom = email_tpl_line($in['subject'] ?? '');
+    if ($custom !== '') $subject = 'Reminder: ' . $custom;
+    $details = [];
+    if (!empty($in['access_code_required'])) $details[] = 'You will also need the access code the sender gave you separately.';
+    if (!empty($in['expires_on'])) $details[] = 'This request expires on ' . email_tpl_line($in['expires_on']) . '.';
+    $details[] = "You do not need a $p account to $verb.";
+    $details[] = 'If you receive a newer invitation or reminder link, use the newest one.';
+    $html = email_tpl_html($in,
+        $approver ? 'Reminder: approval requested' : 'Reminder: signature requested',
+        ['Hi ' . email_tpl_name($in, 'signer_name') . ',',
+         $automatic
+            ? "$sender is still waiting for your $noun on \"$title\", sent through $p."
+            : "$sender sent you a reminder to $verb \"$title\" through $p."],
+        $approver ? 'Review and approve' : 'Review and sign',
+        (string) ($in['signing_url'] ?? ''),
+        $details,
+        (string) ($in['message'] ?? ''), $sender);
+    return email_tpl_msg($in, email_tpl_for_signer($subject, $in), $lines, true, $html);
 }
 
 /**
@@ -393,6 +559,10 @@ function email_tpl_completion_sender(array $in): array
 {
     $p = email_tpl_product($in);
     $title = email_tpl_line($in['title'] ?? '');
+    $html = email_tpl_html($in, 'Fully signed',
+        ['Hi ' . email_tpl_name($in, 'sender_name') . ',',
+         "\"$title\" has been fully signed in $p. The final signed PDF and certificate are ready in your dashboard."],
+        'Review the completed envelope', (string) ($in['envelope_url'] ?? ''));
     return email_tpl_msg($in, "\"$title\" is fully signed", [
         'Hi ' . email_tpl_name($in, 'sender_name') . ',',
         '',
@@ -401,7 +571,7 @@ function email_tpl_completion_sender(array $in): array
         '',
         'Review the completed envelope:',
         email_tpl_url($in['envelope_url'] ?? ''),
-    ]);
+    ], true, $html);
 }
 
 /**
@@ -432,7 +602,18 @@ function email_tpl_completion_signer(array $in): array
     $lines[] = "Download links (available for $ttl days; an expired link offers to send a new one):";
     $lines[] = 'Signed PDF: ' . email_tpl_url($in['signed_url'] ?? '');
     $lines[] = 'Certificate: ' . email_tpl_url($in['certificate_url'] ?? '');
-    return email_tpl_msg($in, "\"$title\" is fully signed", $lines);
+    $certUrl = email_tpl_url($in['certificate_url'] ?? '');
+    $html = email_tpl_html($in, 'Fully signed',
+        ['Hi ' . email_tpl_name($in, 'signer_name') . ',',
+         "\"$title\" from $sender has been fully signed in $p."
+            . (!empty($in['copy_only']) ? " $sender asked for you to receive a copy." : ''),
+         'The completed document and its certificate are ready. Download and keep them: they are your copy of the agreement.'],
+        'Download signed PDF', (string) ($in['signed_url'] ?? ''),
+        array_filter([
+            $certUrl !== '' ? 'Audit certificate: ' . $certUrl : '',
+            "Download links are available for $ttl days; an expired link offers to send a new one.",
+        ]));
+    return email_tpl_msg($in, "\"$title\" is fully signed", $lines, true, $html);
 }
 
 /**
@@ -490,6 +671,48 @@ function email_tpl_decline_notification(array $in): array
 }
 
 /**
+ * template: delegation_notice. To: envelope sender (and the original
+ * signer, with audience='original'). Keys: title, from_name, from_email,
+ * to_name, to_email, reason, envelope_url, audience, product, brand_color.
+ * Never contains a signing link: the new signer gets the normal invite.
+ */
+function email_tpl_delegation_notice(array $in): array
+{
+    $p = email_tpl_product($in);
+    $title = email_tpl_line($in['title'] ?? '');
+    $from = email_tpl_line($in['from_name'] ?? '') . ' (' . email_tpl_email($in['from_email'] ?? '') . ')';
+    $to = email_tpl_line($in['to_name'] ?? '') . ' (' . email_tpl_email($in['to_email'] ?? '') . ')';
+    $original = ($in['audience'] ?? '') === 'original';
+    $other = ($in['audience'] ?? '') === 'other';
+    $lines = [
+        'Hi ' . email_tpl_name($in, $original ? 'from_name' : ($other ? 'signer_name' : 'sender_name')) . ',',
+        '',
+        $original
+            ? 'You assigned "' . $title . '" to ' . $to . '. Your signing link no longer works, and the new signer has been emailed their own link.'
+            : ($other
+                ? $from . ' assigned "' . $title . '" to ' . $to . ' in ' . $p . '. No action is needed from you; this is only so you know who will sign.'
+                : $from . ' assigned "' . $title . '" to ' . $to . ' in ' . $p . '. The original signing link no longer works, and the new signer has been emailed their own link.'),
+    ];
+    $reason = email_tpl_block($in['reason'] ?? '');
+    if ($reason !== '') {
+        $lines[] = '';
+        $lines[] = 'Reason provided:';
+        $lines[] = $reason;
+    }
+    $url = email_tpl_url($in['envelope_url'] ?? '');
+    if (!$original && !$other && $url !== '') {
+        $lines[] = '';
+        $lines[] = 'Review the envelope:';
+        $lines[] = $url;
+    }
+    $html = email_tpl_html($in, '"' . $title . '" was assigned to someone else',
+        array_values(array_filter([$lines[2], $reason !== '' ? 'Reason provided: ' . $reason : ''])),
+        ($original || $other) ? '' : 'Review the envelope', ($original || $other) ? '' : $url,
+        ['Assigned by: ' . $from, 'Assigned to: ' . $to]);
+    return email_tpl_msg($in, '"' . $title . '" was assigned to ' . email_tpl_line($in['to_name'] ?? ''), $lines, true, $html);
+}
+
+/**
  * template: void_notification. To: every invited signer.
  * Keys: signer_name, sender_name, title, signer_signed (bool).
  */
@@ -499,12 +722,12 @@ function email_tpl_void_notification(array $in): array
     $title = email_tpl_line($in['title'] ?? '');
     $sender = email_tpl_line($in['sender_name'] ?? '') ?: 'The sender';
     $outcome = !empty($in['signer_signed'])
-        ? 'The signing process has been canceled, so the document you signed will not be completed. No further action is needed.'
-        : 'The signing process has been canceled. No further action is needed.';
-    return email_tpl_msg($in, "\"$title\" was voided by $sender", [
+        ? 'The signing process has been cancelled, so the document you signed will not be completed. No further action is needed.'
+        : 'The signing process has been cancelled. No further action is needed.';
+    return email_tpl_msg($in, "\"$title\" was cancelled by $sender", [
         'Hi ' . email_tpl_name($in, 'signer_name') . ',',
         '',
-        "$sender voided \"$title\" in $p.",
+        "$sender cancelled \"$title\" in $p.",
         $outcome,
     ]);
 }
@@ -533,7 +756,7 @@ function email_tpl_expiry_notice(array $in): array
         $lines[] = '';
         $lines[] = $url;
     }
-    return email_tpl_msg($in, "\"$title\" expired before everyone signed", $lines, false);
+    return email_tpl_msg($in, "\"$title\" expired before everyone signed", $lines);
 }
 
 /* ------------------------------------------------------------------ */

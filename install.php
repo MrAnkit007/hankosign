@@ -339,6 +339,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'seal_key_file' => $d['seal'] === '1' ? rtrim($storage, '/') . '/seal.key' : '',
                             'seal_cn' => ($d['org_name'] !== '' ? $d['org_name'] : 'HankoSign') . ' Seal',
                             'seal_org' => $d['org_name'] !== '' ? $d['org_name'] : 'HankoSign',
+                            // Updates: GitHub Releases is the only update
+                            // path, off until an admin enables it here.
+                            // The legacy update feed stays off.
+                            'github_update_enabled' => false,
+                            'github_update_owner' => 'MrAnkit007',
+                            'github_update_repo' => 'hankosign',
+                            'update_feed_url' => '',
                         ];
                         $php = "<?php\n// HankoSign configuration, written by install.php. Keep permissions 600.\n// Never commit this file or share it: it contains database and mail secrets.\nreturn "
                              . var_export($cfg, true) . ";\n";
@@ -355,6 +362,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                            gmdate('Y-m-d H:i:s'), $d['admin_name']]);
                         }
                         if ($d['org_name'] !== '') set_setting('org_name', $d['org_name']);
+                        // Safe defaults for a new install, seeded only
+                        // when the setting is absent so a reinstall over
+                        // an existing database never overwrites a value
+                        // an admin already chose: keep completed
+                        // documents forever, 8-hour session timeout, and
+                        // update auto-apply off (never silent-apply).
+                        foreach (['retention_days' => '0',
+                                  'session_timeout_minutes' => '480',
+                                  'github_auto_apply' => '0'] as $k => $v) {
+                            if (setting($k, '') === '') set_setting($k, $v);
+                        }
                         $installed = true; $locked = true;
                         unset($_SESSION['install_secrets']);
                         $notice = 'HankoSign is installed. Delete install.php now, then log in.';
@@ -386,57 +404,64 @@ $statusBadge = ['Pass' => 'badge-pass', 'Warn' => 'badge-warn', 'Fail' => 'badge
 <style>
 /* Same design system as theme.css, trimmed inline: the installer must stay
    standalone before theme.css exists on the host. Vermillion seal accent,
-   warm paper neutrals, 4px grid, radius 8/12, one primary action. */
+   cool blue-gray neutrals on white (Stripe-reference restyle, 13 Dec 2026),
+   4px grid, radius 6/8, one primary action. */
 :root{color-scheme:light;--brand:#c82027;--brand-hover:#a81b21;--on-brand:#fff;
---page:#f7f4ee;--paper:#fdfbf7;--surface:#efe9df;--fg:#1f1b16;--secondary:#5e554a;
---border:rgba(31,27,22,.12);--border-strong:rgba(31,27,22,.32);--hover:rgba(31,27,22,.05);
---danger:#9c1c1c;--danger-soft:#fbe9e7;--success:#14663f;--success-soft:#e2f0e6;
---warning:#7a4a00;--warning-soft:#f7ecd4;--focus:0 0 0 3px rgba(200,32,39,.28);
+--page:#f6f8fa;--paper:#ffffff;--surface:#f4f7fa;--fg:#333f52;--heading:#16283f;
+--secondary:#50617a;--link:#4a5fc1;
+--border:#dfe6ee;--border-strong:#b9c6d4;--border-hover:#95a4ba;--hover:#f4f7fa;
+--danger:#9c1c1c;--danger-soft:#fbeae9;--success:#14663f;--success-soft:#e2f0e6;
+--warning:#7a4a00;--warning-soft:#f7ecd4;--focus:0 0 0 3px rgba(74,95,193,.30);
 --ease:cubic-bezier(.22,1,.36,1);--motion-rise:240ms var(--ease);--motion-morph:160ms var(--ease)}
-:root[data-theme="dark"]{color-scheme:dark;--brand-hover:#d92b32;--page:#161513;--paper:#1c1a18;
---surface:#262421;--fg:#efe9de;--secondary:#c9c0b2;--border:rgba(239,233,222,.14);
---border-strong:rgba(239,233,222,.36);--hover:rgba(239,233,222,.06);
+:root[data-theme="dark"]{color-scheme:dark;--brand-hover:#d92b32;--page:#0e141d;--paper:#151e2a;
+--surface:#1b2736;--fg:#dbe4ef;--heading:#f2f6fb;--secondary:#a7b4c4;--link:#93a5e8;
+--border:rgba(214,226,240,.14);
+--border-strong:rgba(214,226,240,.34);--border-hover:rgba(214,226,240,.5);
+--hover:rgba(214,226,240,.06);
 --danger:#ff9d94;--danger-soft:#3a1714;--success:#7fd6a8;--success-soft:#12291d;
---warning:#f2c36b;--warning-soft:#33270f;--focus:0 0 0 3px rgba(255,157,148,.4)}
+--warning:#f2c36b;--warning-soft:#33270f;--focus:0 0 0 3px rgba(147,165,232,.45)}
 @media (prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;--brand-hover:#d92b32;
---page:#161513;--paper:#1c1a18;--surface:#262421;--fg:#efe9de;--secondary:#c9c0b2;
---border:rgba(239,233,222,.14);--border-strong:rgba(239,233,222,.36);--hover:rgba(239,233,222,.06);
+--page:#0e141d;--paper:#151e2a;--surface:#1b2736;--fg:#dbe4ef;--heading:#f2f6fb;
+--secondary:#a7b4c4;--link:#93a5e8;
+--border:rgba(214,226,240,.14);--border-strong:rgba(214,226,240,.34);
+--border-hover:rgba(214,226,240,.5);--hover:rgba(214,226,240,.06);
 --danger:#ff9d94;--danger-soft:#3a1714;--success:#7fd6a8;--success-soft:#12291d;
---warning:#f2c36b;--warning-soft:#33270f;--focus:0 0 0 3px rgba(255,157,148,.4)}}
+--warning:#f2c36b;--warning-soft:#33270f;--focus:0 0 0 3px rgba(147,165,232,.45)}}
 *{box-sizing:border-box}
 body{font:400 16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--page);color:var(--fg)}
 main{max-width:880px;margin:0 auto;padding:24px 16px 96px;animation:rise var(--motion-rise)}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}}
 .brand{display:flex;align-items:center;gap:12px}
-.card{background:var(--paper);border:1px solid var(--border);border-radius:12px;padding:24px;margin:16px 0}
-h1{font-size:28px;line-height:1.15;font-weight:500;margin:8px 0 4px}
-h2{margin:0 0 12px;font-size:20px;font-weight:500} .muted{color:var(--secondary);font-size:14px}
-a{color:#a81b21} :root[data-theme="dark"] a{color:#ff9d94}
-@media (prefers-color-scheme:dark){:root:not([data-theme]) a{color:#ff9d94}}
-label{display:block;margin:16px 0 4px;font-weight:500}
+.card{background:var(--paper);border:1px solid var(--border);border-radius:8px;padding:24px;margin:16px 0;box-shadow:0 1px 2px rgba(22,40,63,.06)}
+h1{font-size:30px;line-height:1.2;font-weight:600;letter-spacing:-.01em;color:var(--heading);margin:8px 0 4px}
+h2{margin:0 0 12px;font-size:20px;font-weight:600;letter-spacing:-.01em;color:var(--heading)} .muted{color:var(--secondary);font-size:14px}
+a{color:var(--link)}
+label{display:block;margin:16px 0 4px;font-weight:500;color:var(--heading);font-size:14px}
 input,select{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--border-strong);
-border-radius:8px;box-sizing:border-box;background:var(--paper);color:var(--fg);font:inherit}
-input:focus,select:focus{outline:none;border-color:var(--brand);box-shadow:var(--focus)}
+border-radius:6px;box-sizing:border-box;background:var(--paper);color:var(--heading);font:inherit;
+box-shadow:0 1px 2px rgba(22,40,63,.04)}
+input:hover,select:hover{border-color:var(--border-hover)}
+input:focus,select:focus{outline:none;border-color:var(--link);box-shadow:var(--focus)}
 input[type="checkbox"]{width:20px;height:20px;min-height:0;accent-color:var(--brand);vertical-align:-4px}
 button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;
-background:var(--brand);color:var(--on-brand);border:1px solid transparent;border-radius:8px;
-padding:8px 20px;font:500 16px system-ui,sans-serif;cursor:pointer;margin:16px 8px 0 0;
+background:var(--brand);color:var(--on-brand);border:1px solid transparent;border-radius:6px;
+box-shadow:0 1px 2px rgba(22,40,63,.16);padding:8px 16px;font:500 16px system-ui,sans-serif;cursor:pointer;margin:16px 8px 0 0;
 transition:background var(--motion-morph),transform 80ms var(--ease)}
 button:hover{background:var(--brand-hover)} button:active{transform:scale(.98)}
 button:disabled{opacity:.5;cursor:not-allowed}
-button.secondary{background:var(--paper);color:var(--fg);border-color:var(--border-strong)}
-button.secondary:hover{background:var(--surface)}
+button.secondary{background:var(--paper);color:var(--heading);border-color:var(--border-strong);box-shadow:0 1px 2px rgba(22,40,63,.06)}
+button.secondary:hover{background:var(--surface);border-color:var(--border-hover)}
 button.danger{background:var(--paper);color:var(--danger);border-color:var(--border-strong)}
 button.danger:hover{background:var(--danger-soft)}
 button.is-loading{opacity:.75;cursor:progress}
 button.is-loading::after{content:"";width:16px;height:16px;border-radius:50%;
 border:2px solid currentColor;border-top-color:transparent;animation:spin 700ms linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-:focus-visible{outline:none;box-shadow:var(--focus);border-radius:8px}
+:focus-visible{outline:none;box-shadow:var(--focus);border-radius:6px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:12px 16px;border-bottom:1px solid var(--border);vertical-align:top}
-th{font-size:13px;font-weight:500;color:var(--secondary);background:var(--surface)}
-.table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;background:var(--paper)}
+th{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--secondary);background:var(--surface)}
+.table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:8px;background:var(--paper)}
 .badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;
 font-weight:500;font-size:13px;white-space:nowrap;background:var(--surface);color:var(--secondary)}
 .badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
@@ -444,9 +469,9 @@ font-weight:500;font-size:13px;white-space:nowrap;background:var(--surface);colo
 .badge-warn{background:var(--warning-soft);color:var(--warning)}
 .badge-fail{background:var(--danger-soft);color:var(--danger)}
 .ok{background:var(--success-soft);color:var(--success);border:1px solid var(--border);
-border-radius:8px;padding:12px 16px;margin:16px 0}
+border-radius:6px;padding:12px 16px;margin:16px 0}
 .err{background:var(--danger-soft);color:var(--danger);border:1px solid var(--border);
-border-radius:8px;padding:12px 16px;margin:16px 0}
+border-radius:6px;padding:12px 16px;margin:16px 0}
 code{background:var(--surface);padding:2px 6px;border-radius:4px;word-break:break-all;
 font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
 .steps{display:flex;flex-wrap:wrap;gap:8px 20px;list-style:none;padding:0;margin:20px 0 4px;
@@ -454,7 +479,7 @@ color:var(--secondary);font-weight:500;font-size:14px}
 .steps li{display:flex;align-items:center;gap:8px}
 .steps .n{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;
 border-radius:50%;background:var(--surface);color:var(--secondary);font-size:13px}
-.steps li[aria-current="step"]{color:var(--fg)}
+.steps li[aria-current="step"]{color:var(--heading)}
 .steps li[aria-current="step"] .n{background:var(--brand);color:var(--on-brand)}
 .steps li.done{color:var(--success)} .steps li.done .n{background:var(--success-soft);color:var(--success)}
 .install-bar{position:sticky;bottom:0;z-index:15;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
@@ -463,8 +488,22 @@ background:var(--page);border-top:1px solid var(--border)}
 .install-bar button{margin:0;flex:1;min-height:52px}
 .install-bar .muted{flex-basis:100%;margin:0}
 .skip{position:absolute;left:16px;top:-48px;z-index:50;background:var(--paper);color:var(--fg);
-padding:8px 16px;border:1px solid var(--border-strong);border-radius:8px}
+padding:8px 16px;border:1px solid var(--border-strong);border-radius:6px}
 .skip:focus{top:8px}
+input:disabled,select:disabled{background:var(--surface);color:var(--secondary);cursor:not-allowed}
+input[type="file"]::file-selector-button{font:500 14px system-ui,sans-serif;background:var(--paper);
+color:var(--heading);border:1px solid var(--border-strong);border-radius:6px;padding:4px 12px;
+margin-right:12px;cursor:pointer}
+select{appearance:none;padding-right:36px;
+background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2350617a' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+background-repeat:no-repeat;background-position:right 12px center}
+.card label:first-of-type{margin-top:8px}
+.hint{color:var(--secondary);font-size:14px;margin:2px 0 8px}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+.ok,.err{border-left-width:3px}
+.table-wrap table{min-width:36rem}
+@media (max-width:48rem){.grid-2{grid-template-columns:1fr}main{padding:16px 12px 96px}
+.card{padding:16px}.install-bar{margin-inline:-12px;padding-inline:12px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 </style></head><body><a class="skip" href="#main">Skip to content</a><main id="main">
 <div class="brand"><svg width="40" height="40" viewBox="0 0 512 512" aria-hidden="true"><rect x="36" y="36" width="440" height="440" rx="110" fill="#c82027"/><g fill="none" stroke="#fff" stroke-linecap="round"><path d="M170 140 V372" stroke-width="48"/><path d="M342 140 V372" stroke-width="48"/><path d="M170 278 C240 314 312 300 394 202" stroke-width="42"/></g></svg><h1>HankoSign setup</h1></div>

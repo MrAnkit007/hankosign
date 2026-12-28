@@ -1087,7 +1087,7 @@ function oidc_link_or_create_user(PDO $pdo, array $identity, array $opts): array
     $created = false;
     if ($user === null) {
         if (!$autoProvision) {
-            throw new OidcException('No HankoSign account exists for this email and SSO auto-provisioning is off.');
+            throw new OidcException('No account exists for this email and SSO auto-provisioning is off.');
         }
         $count = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
         $role = $count === 0 ? 'admin' : $defaultRole;

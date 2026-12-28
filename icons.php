@@ -46,6 +46,27 @@ function icon(string $name, string $class = 'sd-icon'): string
         'eye'      => '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
         'trash'    => '<path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>',
         'mail'     => '<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/>',
+        'chevron'  => '<path d="m6 9 6 6 6-6"/>',
+        'menu'     => '<path d="M4 6h16M4 12h16M4 18h16"/>',
+        'close'    => '<path d="M6 6l12 12M18 6 6 18"/>',
+        // Alert triangle for checklist warnings.
+        'alert'    => '<path d="M12 4 2.8 20h18.4Z"/><path d="M12 10v4.5"/><path d="M12 17.4h.01"/>',
+        'arrow-left'  => '<path d="M20 12H4"/><path d="m10 6-6 6 6 6"/>',
+        'arrow-right' => '<path d="M4 12h16"/><path d="m14 6 6 6-6 6"/>',
+        'minus'    => '<path d="M5 12h14"/>',
+        'fit'      => '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+        'keyboard' => '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/>',
+        'copy'     => '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+        'undo'     => '<path d="M8 5 4 9l4 4"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+        'redo'     => '<path d="m16 5 4 4-4 4"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
+        'assign'   => '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c.6-3.2 2.9-5 6-5 1.2 0 2.3.3 3.2.8"/><path d="M15 15h6M18 12.5 20.5 15 18 17.5"/>',
+        'phone'    => '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>',
+        'help'     => '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5A2.5 2.5 0 1 1 12 12.5V14"/><path d="M12 17.5h.01"/>',
+        'clock'    => '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+        'check-circle' => '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5.5"/>',
+        'x-circle' => '<circle cx="12" cy="12" r="9"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/>',
+        'message'  => '<path d="M4 5h16v11H9l-5 4Z"/><path d="M8 9.5h8M8 12.5h5"/>',
+        'lock'     => '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/><path d="M12 14.5v2"/>',
     ];
 
     if (!isset($paths[$name])) {
@@ -65,5 +86,7 @@ function icon_names(): array
 {
     return ['home', 'plus', 'template', 'check', 'settings', 'users', 'team',
         'webhook', 'shield', 'key', 'download', 'search', 'sun', 'moon',
-        'document', 'pen', 'eye', 'trash', 'mail'];
+        'document', 'pen', 'eye', 'trash', 'mail', 'chevron', 'menu', 'close', 'alert',
+        'arrow-left', 'arrow-right', 'minus', 'fit', 'assign', 'keyboard', 'copy', 'undo', 'redo', 'phone', 'help',
+        'clock', 'check-circle', 'x-circle', 'message', 'lock'];
 }
